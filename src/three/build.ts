@@ -19,6 +19,7 @@ export interface Nav {
   openWall(focusKey?: string): void
   openGate(): void
   openArchive(): void
+  openChief(dept: string): void
   lockNow(): void
 }
 

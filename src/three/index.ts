@@ -33,6 +33,7 @@ export interface OfficeApi {
   openSend(): void
   openWall(focusKey?: string): void
   openArchive(): void
+  openChief(dept: string): void
   openGuide(): void
   openGate(): void
   openFloor(): void
@@ -54,7 +55,7 @@ export function mountOffice({ stage, store: S }: { stage: HTMLElement; store: St
   const placer = new LabelPlacer()
 
   /* ---------- 蓋大樓 ---------- */
-  const nav: Nav = { go, openLounge: () => openLounge(), openBoard, openMine, openSend, openWall, openGate, lockNow, openArchive }
+  const nav: Nav = { go, openLounge: () => openLounge(), openBoard, openMine, openSend, openWall, openGate, lockNow, openArchive, openChief }
 
   function clearWorld() {
     rig.world.traverse(o => { if (o instanceof THREE.Mesh) o.geometry.dispose() }) // 材質有快取共用，不丟
@@ -131,6 +132,14 @@ export function mountOffice({ stage, store: S }: { stage: HTMLElement; store: St
   const deskOf = (o: Obj) => { if (o.a && o.m) openItem({ a: o.a, m: o.m }) }
   function openLounge(pre: LoungePre = {}) { openSheet('lounge', { pre }) }
   function openBoard() { openSheet('board') }
+  /** 科長（本機版）：局長才看得到，鎖著要先刷卡 */
+  function openChief(dept: string) {
+    if (!S.isHost) return
+    if (!S.isUnlocked) { openGate(); return }
+    const i = S.deptList.indexOf(dept) // 科室樓層的房間 id 是 d0、d1…（跟 plan.ts 的順序一樣）
+    if (i >= 0) go('d' + i)
+    openSheet('chief', { dept })
+  }
   function openArchive() { if (!S.isHost) return; if (!S.isUnlocked) { openGate(); return } openSheet('archive') }
   function openMine() { openSheet('mine') }
   function openSend() { if (S.isHost) { openWall(); return } openSheet('send') }
@@ -185,13 +194,13 @@ export function mountOffice({ stage, store: S }: { stage: HTMLElement; store: St
   const onResize = () => { clearTimeout(rt); rt = setTimeout(layout, 120) }
   addEventListener('resize', onResize)
 
-  const stopWatch = watch(() => [S.members, S.reqs, S.doorState, S.visibleMsgs, S.isHost, S.profileNames, S.deptList, S.projects], layout)
+  const stopWatch = watch(() => [S.members, S.reqs, S.doorState, S.visibleMsgs, S.isHost, S.profileNames, S.deptList, S.projects, S.chiefRepos, S.chiefReports], layout)
   layout()
   raf = requestAnimationFrame(tick)
 
   return {
     go, turn: d => { rig.yawT += d }, openDesk, cycleSound: () => snd.cycle(), close, toast, play: k => snd.play(k),
-    openItem, openLounge, openBoard, openMine, openSend, openWall, openArchive, openGuide, openGate, openFloor, setPreview, lockNow,
+    openItem, openLounge, openBoard, openMine, openSend, openWall, openArchive, openChief, openGuide, openGate, openFloor, setPreview, lockNow,
     dispose() {
       cancelAnimationFrame(raf); clearTimeout(rt); stopWatch(); unbind(); snd.dispose()
       removeEventListener('resize', onResize)

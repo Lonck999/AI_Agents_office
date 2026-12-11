@@ -1,0 +1,217 @@
+// 科長：每個科室綁幾個 repo，定時看新的 PR → 用使用者的 AI 做 Code Review → 寫報告給局長
+//   有問題：在 GitHub PR 留 review（逐行）；完全沒問題而且沒衝突、CI 過、不是草稿：請求合併
+//   局長同意後才用 merge commit 合併，保留分支並改名「(已合併)原名」，PR 說明有寫步驟的話把步驟標完成
+import type { Config } from './config.ts'
+import { sample } from './ai.ts'
+import { run } from './run.ts'
+import { ciOf, diffLines, gateOf, isOpenReport, mergedBranchName, parseReview, parseStepRef } from '../src/domain/chief.ts'
+import { todayStr, urgencyGrade } from '../src/domain/rules.ts'
+import type { ChiefIssue, ChiefReport, ChiefReportsDoc, ChiefReposDoc, Project } from '../src/domain/types.ts'
+
+export const CHIEF_EVERY = 60 * 60e3 // 每小時檢查一次
+const MAX_DIFF = 100_000 // 超過就只看前面，而且不請求合併
+const MAX_REVIEWS = 8 // 一輪最多 review 幾個 PR，避免一次用掉太多 AI 額度
+const KEEP_DONE = 60 // 已合併／已關閉的報告保留幾筆
+
+function fail(msg: string): never { throw new Error(msg) }
+async function gh(args: string[], input?: string, timeout = 60000) {
+  const r = await run('gh', args, { timeout, input })
+  return r.ok ? r.out : fail('gh ' + args.slice(0, 2).join(' ') + ' 失敗：' + (r.err || r.out).trim().slice(0, 400))
+}
+const now = () => new Date().toISOString()
+const PR_FIELDS = 'number,title,url,author,headRefName,headRefOid,baseRefName,isDraft,mergeable,body,statusCheckRollup,isCrossRepository,state'
+
+interface PR {
+  number: number; title: string; url: string; author: { login: string } | null; headRefName: string; headRefOid: string
+  baseRefName: string; isDraft: boolean; mergeable: string; body: string; statusCheckRollup: any[]; isCrossRepository: boolean; state: string
+}
+
+export interface ChiefDeps {
+  getDoc(id: 'chief' | 'chiefReports'): unknown
+  setDoc(id: 'chief' | 'chiefReports', data: unknown): void
+  getProjects(): Project[]
+  setProjects(list: Project[]): void
+  config(): Config
+  syncGithub(): Promise<unknown>
+  login(): Promise<string | null>
+}
+
+export function createChief(d: ChiefDeps) {
+  const reports = () => ((d.getDoc('chiefReports') as ChiefReportsDoc) || { list: [] })
+  function save(fn: (doc: ChiefReportsDoc) => ChiefReportsDoc) {
+    const doc = fn(structuredClone(reports()))
+    // 進行中的全留；做完的只留最近幾筆
+    const open = doc.list.filter(isOpenReport), done = doc.list.filter(r => !isOpenReport(r)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, KEEP_DONE)
+    d.setDoc('chiefReports', { ...doc, list: [...open, ...done], updatedAt: now() })
+  }
+  const upsert = (r: ChiefReport) => save(doc => ({ ...doc, list: [...doc.list.filter(x => x.id !== r.id), { ...r, updatedAt: now() }] }))
+
+  async function listPRs(repo: string): Promise<PR[]> {
+    return JSON.parse(await gh(['pr', 'list', '--repo', repo, '--state', 'open', '--limit', '50', '--json', PR_FIELDS]))
+  }
+  async function viewPR(repo: string, n: number): Promise<PR> {
+    return JSON.parse(await gh(['pr', 'view', String(n), '--repo', repo, '--json', PR_FIELDS]))
+  }
+
+  /** 叫 AI 看 PR，回傳結論；有問題就在 GitHub 留 review */
+  async function review(dept: string, repo: string, pr: PR) {
+    let diff = await gh(['pr', 'diff', String(pr.number), '--repo', repo], undefined, 120000)
+    const truncated = diff.length > MAX_DIFF
+    if (truncated) diff = diff.slice(0, MAX_DIFF)
+    const prompt = `你是「${dept}科」的科長，負責 Code Review。請審查下面這個 GitHub Pull Request，用台灣繁體中文寫報告給局長。
+
+只看會造成問題的地方：bug、邏輯錯誤、安全性、資料遺失、效能明顯變差、跟 PR 說明不符、漏掉的錯誤處理。
+不要挑程式風格或個人偏好。真的完全沒問題，issues 就給空陣列。
+
+只回一個 JSON，不要加任何其他文字或 \`\`\`：
+{"ok": true 或 false, "summary": "給局長的報告：這個 PR 改了什麼、風險在哪、你的結論（條列，300 字內）", "issues": [{"path": "檔案路徑", "line": 新版本的行號, "body": "問題和建議怎麼改"}]}
+
+repo：${repo}
+PR #${pr.number}：${pr.title}
+分支：${pr.headRefName} → ${pr.baseRefName}
+作者：${pr.author?.login || '未知'}
+PR 說明：
+${(pr.body || '（沒有寫）').slice(0, 4000)}
+
+diff${truncated ? `（太長，只附前 ${MAX_DIFF} 個字元）` : ''}：
+${diff}`
+    const text = await sample(d.config(), prompt, undefined, { timeout: 600000, maxTokens: 4096 })
+    const v = parseReview(text)
+    return { ...v, truncated, diff }
+  }
+
+  async function postReview(repo: string, pr: PR, me: string | null, dept: string, v: { summary: string; issues: ChiefIssue[] }, diff: string) {
+    const lines = diffLines(diff)
+    const inline = v.issues.filter(i => i.line && lines.get(i.path)?.has(i.line))
+    const rest = v.issues.filter(i => !inline.includes(i))
+    const body = [`**${dept}科科長的 Code Review**（專案開發局）`, '', v.summary,
+      ...(rest.length ? ['', '**其他問題**', ...rest.map(i => `- ${i.path ? `\`${i.path}${i.line ? ':' + i.line : ''}\`：` : ''}${i.body}`)] : [])].join('\n')
+    // GitHub 不能對自己開的 PR 按 Request changes，只能留一般 review
+    const event = me && pr.author?.login === me ? 'COMMENT' : 'REQUEST_CHANGES'
+    const payload = { commit_id: pr.headRefOid, body, event, comments: inline.map(i => ({ path: i.path, line: i.line, side: 'RIGHT', body: i.body })) }
+    const api = `repos/${repo}/pulls/${pr.number}/reviews`
+    const r = await run('gh', ['api', '-X', 'POST', api, '--input', '-'], { input: JSON.stringify(payload), timeout: 60000 })
+    if (r.ok) return
+    // 行號對不上時 GitHub 會整個拒絕：改成全部寫在內文
+    const all = [`**${dept}科科長的 Code Review**（專案開發局）`, '', v.summary, '', '**問題**', ...v.issues.map(i => `- ${i.path ? `\`${i.path}${i.line ? ':' + i.line : ''}\`：` : ''}${i.body}`)].join('\n')
+    await gh(['api', '-X', 'POST', api, '--input', '-'], JSON.stringify({ commit_id: pr.headRefOid, body: all, event }))
+  }
+
+  // ---------- 一輪檢查 ----------
+  let running: Promise<{ reviewed: number }> | null = null
+  function check() {
+    if (running) return running
+    running = (async () => {
+      const cfg = d.config()
+      if (!cfg.ai?.ok || !cfg.github) return { reviewed: 0 }
+      save(doc => ({ ...doc, running: true, error: undefined }))
+      let reviewed = 0, error: string | undefined
+      try {
+        const me = await d.login()
+        const repos = ((d.getDoc('chief') as ChiefReposDoc)?.repos) || {}
+        const seen = new Set<string>()
+        for (const [dept, list] of Object.entries(repos)) for (const repo of list || []) {
+          if (seen.has(repo)) continue // 同一個 repo 只歸一個科室
+          seen.add(repo)
+          let prs: PR[]
+          try { prs = await listPRs(repo) } catch (e) { error = `${repo}：${(e as Error).message}`; continue }
+          const openIds = new Set(prs.map(p => `${repo}#${p.number}`))
+          // 不在開啟中的 PR：報告收起來
+          for (const r of reports().list.filter(r => r.repo === repo && isOpenReport(r) && r.state !== 'merging' && !openIds.has(r.id)))
+            upsert({ ...r, state: 'closed', note: 'PR 已經不是開啟狀態（在 GitHub 上合併或關掉了）' })
+          for (const p0 of prs) {
+            const id = `${repo}#${p0.number}`
+            const old = reports().list.find(r => r.id === id)
+            if (old?.state === 'merging') continue
+            // mergeable 第一次查常常是 UNKNOWN，等一下再問一次
+            const pr = p0.mergeable === 'UNKNOWN' ? await new Promise(r => setTimeout(r, 3000)).then(() => viewPR(repo, p0.number)).catch(() => p0) : p0
+            const base: ChiefReport = {
+              id, dept, repo, number: pr.number, title: pr.title, url: pr.url, author: pr.author?.login || '', branch: pr.headRefName, base: pr.baseRefName,
+              sha: pr.headRefOid, state: 'reviewing', step: parseStepRef(pr.body), ci: ciOf(pr.statusCheckRollup), updatedAt: now(),
+            }
+            const gateInput = { isDraft: pr.isDraft, mergeable: pr.mergeable, ci: base.ci! }
+            // 同一版已經看過：只重新判斷衝突、CI、草稿
+            if (old && old.sha === pr.headRefOid && old.verdict && old.state !== 'error') {
+              const g = gateOf(old, gateInput)
+              upsert({ ...old, ...base, verdict: old.verdict, reviewPosted: old.reviewPosted, reviewedAt: old.reviewedAt, state: g.state, reasons: g.reasons })
+              continue
+            }
+            if (reviewed >= MAX_REVIEWS) { if (!old) upsert({ ...base, note: '排隊中：這一輪看太多了，下次檢查再看' }); continue }
+            // 新的 PR，或有新推送（舊的請求作廢）：重新 review
+            upsert({ ...base, note: old?.state === 'request' ? '有新的推送，之前的合併請求作廢，重新 review 中' : undefined })
+            reviewed++
+            try {
+              const v = await review(dept, repo, pr)
+              const verdict = { ok: v.ok, summary: v.summary, issues: v.issues, ...(v.truncated && { truncated: true }) }
+              let reviewPosted = false, note: string | undefined
+              if (!v.ok) {
+                try { await postReview(repo, pr, me, dept, v, v.diff); reviewPosted = true } catch (e) { note = 'GitHub 上的 review 沒留成功：' + (e as Error).message }
+              }
+              const g = gateOf({ verdict }, gateInput)
+              upsert({ ...base, verdict, reviewPosted, reviewedAt: now(), state: g.state, reasons: g.reasons, note })
+            } catch (e) {
+              upsert({ ...base, state: 'error', note: 'Review 失敗，下次檢查會再試：' + (e as Error).message })
+            }
+          }
+        }
+      } catch (e) { error = (e as Error).message }
+      save(doc => ({ ...doc, running: false, checkedAt: now(), nextAt: new Date(Date.now() + CHIEF_EVERY).toISOString(), error }))
+      return { reviewed }
+    })().finally(() => { running = null })
+    return running
+  }
+
+  // ---------- 局長同意：合併 ----------
+  async function approve(id: string, sha: string) {
+    const r = reports().list.find(x => x.id === id) || fail('找不到這份報告')
+    if (r.state !== 'request') fail('這份報告現在不是「請求合併」的狀態')
+    if (r.sha !== sha) fail('報告已經更新過，請重新看一次再同意')
+    const pr = await viewPR(r.repo, r.number)
+    if (pr.state !== 'OPEN') { upsert({ ...r, state: 'closed', note: 'PR 已經不是開啟狀態' }); fail('PR 已經不是開啟狀態') }
+    if (pr.headRefOid !== r.sha) {
+      upsert({ ...r, state: 'reviewing', verdict: undefined, note: '你同意之前 PR 又有新的推送：舊的請求作廢，科長會重新 review' })
+      void check()
+      fail('PR 在你看報告之後又有新的推送，科長會重新 review 再請示你')
+    }
+    const g = gateOf(r, { isDraft: pr.isDraft, mergeable: pr.mergeable, ci: ciOf(pr.statusCheckRollup) })
+    if (g.state !== 'request') { upsert({ ...r, state: g.state, reasons: g.reasons }); fail('現在不能合併：' + g.reasons.join('、')) }
+
+    upsert({ ...r, state: 'merging' })
+    const m = await run('gh', ['pr', 'merge', String(r.number), '--repo', r.repo, '--merge', '--match-head-commit', r.sha], { timeout: 120000 })
+    if (!m.ok) { upsert({ ...r, state: 'request', note: '合併失敗：' + (m.err || m.out).trim().slice(0, 300) }); fail('合併失敗：' + (m.err || m.out).trim().slice(0, 300)) }
+
+    const notes: string[] = []
+    // 保留分支，改名「(已合併)原名」（從 fork 來的 PR 分支不在這個 repo，改不了）
+    if (pr.isCrossRepository) notes.push('分支在別人的 fork，沒有改名')
+    else {
+      const nn = mergedBranchName(r.branch)
+      const rn = await run('gh', ['api', '-X', 'POST', `repos/${r.repo}/branches/${encodeURIComponent(r.branch)}/rename`, '-f', `new_name=${nn}`], { timeout: 60000 })
+      notes.push(rn.ok ? `分支改名為 ${nn}` : '分支改名失敗：' + (rn.err || rn.out).trim().slice(0, 200))
+    }
+    // PR 說明有寫步驟：標成完成、拿金幣，再同步到 GitHub
+    if (r.step) notes.push(await finishStep(r.step))
+    upsert({ ...r, state: 'merged', mergedAt: now(), note: notes.join('；') })
+    return { ok: true, note: notes.join('；') }
+  }
+
+  async function finishStep(ref: { project: string; title: string }) {
+    const list = d.getProjects()
+    const p = list.find(x => x.name === ref.project && x.status === 'open')
+    if (!p) return `找不到進行中的專案「${ref.project}」，步驟沒有標完成`
+    const i = (p.steps || []).findIndex(s => s.title === ref.title || s.title === `${ref.project} - ${ref.title}`)
+    if (i < 0) return `專案「${ref.project}」裡找不到步驟「${ref.title}」`
+    const s = p.steps![i]
+    if (s.status === '完成') return `步驟「${ref.title}」本來就完成了`
+    const coins = urgencyGrade(s.target, todayStr()).c
+    d.setProjects(list.map(x => x.id !== p.id ? x : { ...x, steps: x.steps!.map((y, j) => j === i ? { ...y, status: '完成' as const, doneAt: now(), coins, push: true } : y) }))
+    await d.syncGithub().catch(() => {})
+    return `步驟「${ref.project} - ${ref.title}」標成完成（+${coins} 金幣）`
+  }
+
+  /** 每小時跑一次；後端剛開時等 30 秒先跑一輪 */
+  function start() {
+    setTimeout(() => { void check() }, 30e3)
+    setInterval(() => { void check() }, CHIEF_EVERY)
+  }
+  return { check, approve, start }
+}

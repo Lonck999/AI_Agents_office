@@ -1,7 +1,8 @@
 import { acceptHMRUpdate, defineStore } from 'pinia'
 import { computed, ref, shallowRef } from 'vue'
 import type { CollectionRef, Db, DocRef, Sample, User } from '../runtime/types'
-import type { DoorState, Item, LockDoc, Member, Project, Msg, ReqDoc, ReqItem } from '../domain/types'
+import type { ChiefReport, DoorState, Item, LockDoc, Member, Project, Msg, ReqDoc, ReqItem } from '../domain/types'
+import { runtimeMode } from '../runtime'
 import { EV, GIFTS, HANDS, HOUR, BASE_DEPTS, OTHER_DEPT, activeItems, coinsOf, dayKey, deptList as deptListOf, deptNameError, deptOf, projectCoins, projectError, urgencyGrade, gradeOf, newId, openReqItems, strHash } from '../domain/rules'
 import { ui } from '../bridge'
 
@@ -36,6 +37,7 @@ export const useOfficeStore = defineStore('office', () => {
   let lockRef: DocRef | null = null
   let floorsRef: DocRef | null = null
   let projectsRef: DocRef | null = null
+  let chiefRef: DocRef | null = null
 
   // ---------- 原始資料（db 快照） ----------
   const raw = ref<{ members: Raw; desk: Raw; lounge: Raw }>({ members: {}, desk: {}, lounge: {} })
@@ -44,6 +46,10 @@ export const useOfficeStore = defineStore('office', () => {
   const secretItems = ref<Item[] | null>(null)
   const profileNames = ref<Record<string, string>>({})
   const projects = ref<Project[]>([]) // 佈告欄的專案（私人資料）
+  // 科長（本機版）：各科室綁的 repo、科長寫的報告（後端寫，這裡只讀）
+  const chiefRepos = ref<Record<string, string[]>>({})
+  const chiefReports = ref<ChiefReport[]>([])
+  const chiefMeta = ref<{ checkedAt?: string; nextAt?: string; running?: boolean; error?: string }>({})
   const customDepts = ref<string[]>([]) // 自己新增的科室（私人資料）
   const hiddenDepts = ref<string[]>([]) // 刪掉的內建科室
   const deptList = computed(() => deptListOf(customDepts.value, hiddenDepts.value))
@@ -197,6 +203,16 @@ export const useOfficeStore = defineStore('office', () => {
   const closeProject = (id: string) => patchProject(id, p => ({ ...p, status: 'closed', closedAt: new Date().toISOString() }))
   const reopenProject = (id: string) => patchProject(id, p => { const { closedAt: _, ...rest } = p; return { ...rest, status: 'open' } })
   /** 任務牆按完成：照現在有多急算金幣，記下來，等同步時把 GitHub 也改成完成 */
+  /** 科室綁 repo（一個 repo 只能屬於一個科室） */
+  async function saveChiefRepos(dept: string, repos: string[]) {
+    if (!chiefRef) return '本機版才有科長。'
+    const taken = Object.entries(chiefRepos.value).find(([d, l]) => d !== dept && l?.some(r => repos.includes(r)))
+    if (taken) return `${taken[1].find(r => repos.includes(r))} 已經是「${taken[0]}」科在管了。`
+    try { await chiefRef.set(plain({ repos: { ...chiefRepos.value, [dept]: repos }, updatedAt: new Date().toISOString() })) }
+    catch (e) { console.error('[chief] 寫入失敗', e); return '沒有存到，請再試一次。' }
+    return ''
+  }
+
   async function completeStep(id: string, i: number) {
     const p = projects.value.find(x => x.id === id), s = p?.steps?.[i]
     if (!p || !s) return '找不到這個任務，可能剛同步過，重新打開任務牆看看。'
@@ -295,6 +311,15 @@ export const useOfficeStore = defineStore('office', () => {
       floorsRef.onSnapshot(d => { const v = d.exists ? d.data() : null; customDepts.value = strs(v?.depts); hiddenDepts.value = strs(v?.hidden) }, () => {})
       secretRef.onSnapshot(d => { secretDoc.value = d.exists ? { ...(d.data() || {}) } : {}; secretItems.value = secretDoc.value.items || [] }, () => {})
       lockRef.onSnapshot(d => { lockDoc.value = d.exists ? d.data() : null; lockLoaded.value = true }, () => {})
+      if (runtimeMode.value === 'local') {
+        chiefRef = priv.doc('chief')
+        chiefRef.onSnapshot(d => { const v = d.exists ? d.data()?.repos : null; chiefRepos.value = v && typeof v === 'object' ? v : {} }, () => {})
+        priv.doc('chiefReports').onSnapshot(d => {
+          const v = d.exists ? d.data() : null
+          chiefReports.value = Array.isArray(v?.list) ? v.list : []
+          chiefMeta.value = { checkedAt: v?.checkedAt, nextAt: v?.nextAt, running: !!v?.running, error: v?.error }
+        }, () => {})
+      }
     }
     const sub = (c: 'members' | 'desk' | 'lounge') => (col: CollectionRef) => col.onSnapshot(snap => {
       const next: Raw = {}
@@ -333,6 +358,7 @@ export const useOfficeStore = defineStore('office', () => {
     status, myKey, myId, hasSample, raw, reqs, secretItems, profileNames, guestPreview, lastSeen, muted, customDepts, hiddenDepts, deptList,
     lockDoc, lockLoaded, hasPin, isUnlocked, doorState, touch,
     projects, addProject, closeProject, reopenProject, requestGithub, completeStep,
+    chiefRepos, chiefReports, chiefMeta, saveChiefRepos,
     members, me, hostM, isHost, reqKey, myReq, visibleMsgs, unread, waitingCount, coinsEarned,
     memberName, toLabel, speaker, recentEvents, usedToday,
     saveMember, saveDesk, setItemStatus, addItem, sendMsg, sendEvent, saveReq, setReqStatus, sendRequest,

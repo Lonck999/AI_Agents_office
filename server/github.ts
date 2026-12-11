@@ -36,6 +36,11 @@ export async function status() {
 }
 
 // ---------- 讓使用者挑 Project ----------
+export async function repos(owner: string) {
+  const r = await gh(['repo', 'list', owner, '--limit', '200', '--no-archived', '--json', 'nameWithOwner,isPrivate'])
+  return JSON.parse(r).map((x: any) => ({ name: x.nameWithOwner as string, private: !!x.isPrivate }))
+}
+
 export async function targets(owner: string) {
   const p = await gh(['project', 'list', '--owner', owner, '--format', 'json', '--limit', '100'])
   return { projects: (JSON.parse(p).projects || []).filter((x: any) => !x.closed).map((x: any) => ({ number: x.number, title: x.title, url: x.url, id: x.id })) }

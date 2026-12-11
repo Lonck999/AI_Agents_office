@@ -1,6 +1,8 @@
 // 科室樓層：每個科室自己一整層，承辦人依等待時間排進 4 人一座的玻璃隔間
 import * as THREE from 'three'
 import { SOFT, animalOf, waitH } from '../../domain/rules'
+import { chiefCounts } from '../../domain/chief'
+import { isLocal } from '../../composables/useLocal'
 import type { Build } from '../build'
 import { BD, BW, C, CLEAR, FROST, blend, cyl, emi, mat, put, rbox } from '../kit'
 import { makeBunny, makeDesk, plant, rug } from '../models'
@@ -38,8 +40,35 @@ export function floorDept(b: Build, g: THREE.Group, f: number, r: DeptRoom, i: n
   put(g, rbox(1, 1, 6, mat(C.WHITE, .4)), 17.3, .5, 3.5); put(g, rbox(1.1, .08, 6.1, mat(C.MARBLE, .3)), 17.3, 1.03, 3.5)
   put(g, cyl(.25, .25, .6, 12, mat(0x9ec7d6, .2)), 17.3, 1.37, 1.6)
   plant(g, -17, 10.6, 1); plant(g, 13.4, 10.6, 1); plant(g, -17, -10.6, .9)
+  if (isLocal.value) chief(b, g, f, r.name)
   b.signAt(g, -2, 3.7, -11.4, {
     f, go: id, text: r.name, n: r.items.length, extra: Math.max(0, r.items.length - n),
     oldest: Math.max(0, ...r.items.map(waitH)), color: r.color,
   })
+}
+
+/** 科長（本機版）：坐在白板前的長桌（兩張桌子長），面向整個科室，負責 Code Review 和合併 PR */
+function chief(b: Build, g: THREE.Group, f: number, dept: string) {
+  const { S, nav } = b
+  const repos = S.chiefRepos[dept] || [], c = chiefCounts(S.chiefReports, dept)
+  const X = -15.2 // 桌子中心；白板在 x = -17.4，科長坐白板前、面向整個科室
+  const dg = new THREE.Group(); dg.position.set(X, 0, 0); dg.rotation.y = -Math.PI / 2; g.add(dg) // 桌子的「前方」朝白板
+  put(dg, rbox(4.8, .1, 1.3, mat(C.WALNUT_LIGHT, .7)), 0, 1, 0) // 兩張桌子長的桌面
+  ;[-2.25, 2.25].forEach(x => put(dg, rbox(.1, .95, 1.1, mat(C.WALNUT_MID, .7)), x, .48, 0))
+  ;[-.62, .62].forEach(x => { // 兩台螢幕
+    put(dg, rbox(1.0, .6, .05, mat(0x3a3632, .5)), x, 1.48, -.42)
+    put(dg, rbox(.92, .5, .01, emi(0xbcd3dc, .28), false), x, 1.48, -.39)
+    put(dg, rbox(.08, .34, .08, mat(0x3a3632, .5)), x, 1.18, -.45)
+  })
+  put(dg, rbox(.7, .03, .24, mat(0xf4f0e8, .6)), 0, 1.07, .05) // 鍵盤
+  put(dg, cyl(.1, .08, .16, 12, mat(0x7d8a7a, .9)), 1.7, 1.13, .1) // 杯子
+  put(dg, rbox(.9, .1, .9, mat(C.LINEN, .95)), 0, .62, 1.05) // 椅子
+  put(dg, rbox(.9, .8, .1, mat(C.LINEN, .95)), 0, 1.05, 1.47)
+  ;[-.38, .38].forEach(x => put(dg, rbox(.06, .6, .06, mat(C.WALNUT_MID)), x, .3, 1.05))
+  const bn = makeBunny('chat', 7, { fur: 0xf3ead8, tie: true }); bn.position.set(0, -.1, 1.05); bn.rotation.y = Math.PI; dg.add(bn)
+  bn.userData.arm.visible = c.request > 0 // 有請求合併就舉手
+  const act = () => nav.openChief(dept)
+  b.deco(bn, 'bob', f, 1.1, act)
+  const sub = !repos.length ? '還沒綁 repo' : c.request ? `${c.request} 件請求合併` : c.issues ? `${c.issues} 份報告` : '沒有新的 PR'
+  b.signAt(g, X - .6, 3.3, 0, { f, text: `${dept}科長`, sub, act })
 }

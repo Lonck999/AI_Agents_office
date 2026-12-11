@@ -9,6 +9,9 @@ defineProps<{ view: ViewModel }>()
 const office = useOffice()
 const store = useOfficeStore()
 const nStaff = computed(() => store.members.reduce((n, m) => n + m.items.filter(a => a.status !== 'confirmed' && a.status !== 'dismissed').length, 0))
+// 科長請求合併的件數（本機版），按了打開第一個在等的科長
+const waiting = computed(() => store.chiefReports.filter(r => r.state === 'request'))
+function openWaiting() { const r = waiting.value[0]; if (r) office.openChief(r.dept) }
 const nDone = computed(() => store.hostM.items.filter(a => a.status === 'confirmed').length)
 </script>
 
@@ -23,6 +26,7 @@ const nDone = computed(() => store.hostM.items.filter(a => a.status === 'confirm
         {{ view.sound === 'fx' ? '♪ 音效開' : '♪ 靜音' }}
       </button>
       <div class="stats" aria-live="polite">
+        <button v-if="waiting.length" class="merge-chip" type="button" @click="openWaiting"><b>{{ waiting.length }}</b>件請求合併</button>
         <span><b>{{ nDone }}</b>件結案</span>
         <span><b>{{ nStaff }}</b>位承辦人在辦</span>
       </div>

@@ -101,6 +101,7 @@ onMounted(() => { loadAi(); if (setup.state?.ai?.ok && setup.state.github) { /* 
       </ul>
       <p v-if="reply" class="ro ok">AI 回覆：{{ reply }}</p>
       <div class="setup-actions">
+        <button class="btn" type="button" @click="setup.open = false">稍後再說</button>
         <button class="btn" type="button" :disabled="!!busy" @click="loadAi">重新偵測</button>
         <button class="btn primary" type="button" :disabled="!current" @click="next">下一步：連 GitHub</button>
       </div>
@@ -140,7 +141,7 @@ onMounted(() => { loadAi(); if (setup.state?.ai?.ok && setup.state.github) { /* 
       <h2 id="setupTitle">都連好了</h2>
       <p class="ro">AI：{{ provs.find(p => p.id === current)?.name }}</p>
       <p class="ro">GitHub：<a :href="setup.state?.github?.projectUrl" target="_blank" rel="noopener">{{ setup.state?.github?.projectUrl }}</a></p>
-      <p class="ro">到 1F 佈告欄按「新建專案」，就會自動建到你的 GitHub。設定之後可以在「局長室」重新打開。</p>
+      <p class="ro">到 1F 佈告欄按「新建專案」，就會自動建到你的 GitHub。設定之後可以在 1F 服務台或「局長室」重新打開。</p>
       <div class="setup-actions"><button class="btn primary" type="button" @click="done">開始使用</button></div>
     </template>
 

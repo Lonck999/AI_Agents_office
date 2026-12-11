@@ -12,10 +12,15 @@ export interface SetupState {
 export const setup = reactive<{ state: SetupState | null; open: boolean }>({ state: null, open: false })
 export const isLocal = computed(() => runtimeMode.value === 'local')
 export const githubReady = computed(() => isLocal.value && !!setup.state?.github)
+/** 本機版還沒登入 AI 和 GitHub：只能去 1F 服務台設定，其他功能都不能用 */
+export const needsLogin = computed(() => isLocal.value && !!setup.state && !setup.state.ready)
+/** 提示框按了「前往」之後先收起來；想做別的事會再跳出來 */
+export const gate = reactive({ hidden: false })
+/** 打開 1F 服務台的設定精靈 */
+export function openSetup() { setup.open = true; gate.hidden = true }
 
 export async function loadSetup() {
   setup.state = await api<SetupState>('/state')
-  if (!setup.state.ready) setup.open = true // 第一次用：直接跳出設定精靈
   return setup.state
 }
 

@@ -37,44 +37,46 @@ export async function detect(cfg: Config): Promise<Detected[]> {
 function fail(msg: string): never { throw new Error(msg) }
 
 /** 用選定的 AI 回一段文字（交流區擬稿、測試連線都走這裡） */
-export async function sample(cfg: Config, prompt: string, chosen: Provider | undefined = cfg.ai?.provider): Promise<string> {
+export async function sample(cfg: Config, prompt: string, chosen: Provider | undefined = cfg.ai?.provider, opts: { timeout?: number; maxTokens?: number } = {}): Promise<string> {
+  const timeout = opts.timeout ?? 180000
   const provider: Provider = chosen || fail('還沒選 AI。')
   const quiet = mkdtempSync(join(tmpdir(), 'office-ai-')) // 在空資料夾跑，CLI 不會讀到任何專案設定
+  // 提示一律從 stdin 傳：PR 的 diff 可能很長，放在參數裡會超過系統上限
   try {
     if (provider === 'claude-code') {
-      const r = await run('claude', ['-p', prompt, '--output-format', 'text', '--tools', '', '--no-session-persistence'], { timeout: 180000, cwd: quiet })
+      const r = await run('claude', ['-p', '--output-format', 'text', '--tools', '', '--no-session-persistence'], { timeout, cwd: quiet, input: prompt })
       return r.ok ? r.out.trim() : fail('Claude Code 沒有回應：' + (r.err || r.out).trim().slice(0, 300))
     }
     if (provider === 'codex') {
       const out = join(quiet, 'last.txt')
-      const r = await run('codex', ['exec', '--skip-git-repo-check', '--sandbox', 'read-only', '--output-last-message', out, prompt], { timeout: 180000, cwd: quiet })
+      const r = await run('codex', ['exec', '--skip-git-repo-check', '--sandbox', 'read-only', '--output-last-message', out, '-'], { timeout, cwd: quiet, input: prompt })
       if (!r.ok) fail('Codex 沒有回應：' + (r.err || r.out).trim().slice(-300))
       return readFileSync(out, 'utf8').trim()
     }
     if (provider === 'gemini-cli') {
-      const r = await run('gemini', ['-p', prompt, '-o', 'text'], { timeout: 180000, cwd: quiet })
+      const r = await run('gemini', ['--skip-trust', '-p', '請依照上面的內容回答。', '-o', 'text'], { timeout, cwd: quiet, input: prompt })
       return r.ok ? r.out.trim() : fail('Gemini CLI 沒有回應：' + (r.err || r.out).trim().slice(0, 300))
     }
     const key = cfg.keys?.[provider] || fail('還沒填 API key。')
     const model = (cfg.ai?.provider === provider && cfg.ai?.model) || DEFAULT_MODEL[provider]
     if (provider === 'anthropic') {
       const j = await post('https://api.anthropic.com/v1/messages', { 'x-api-key': key, 'anthropic-version': '2023-06-01' },
-        { model, max_tokens: 1024, messages: [{ role: 'user', content: prompt }] })
+        { model, max_tokens: opts.maxTokens ?? 1024, messages: [{ role: 'user', content: prompt }] }, timeout)
       return (j.content || []).map((c: { text?: string }) => c.text || '').join('').trim()
     }
     if (provider === 'openai') {
       const j = await post('https://api.openai.com/v1/chat/completions', { authorization: 'Bearer ' + key },
-        { model, messages: [{ role: 'user', content: prompt }] })
+        { model, messages: [{ role: 'user', content: prompt }] }, timeout)
       return String(j.choices?.[0]?.message?.content || '').trim()
     }
     const j = await post(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, { 'x-goog-api-key': key },
-      { contents: [{ parts: [{ text: prompt }] }] })
+      { contents: [{ parts: [{ text: prompt }] }] }, timeout)
     return String(j.candidates?.[0]?.content?.parts?.map((p: { text?: string }) => p.text || '').join('') || '').trim()
   } finally { rmSync(quiet, { recursive: true, force: true }) }
 }
 
-async function post(url: string, headers: Record<string, string>, body: unknown) {
-  const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body), signal: AbortSignal.timeout(120000) })
+async function post(url: string, headers: Record<string, string>, body: unknown, timeout = 180000) {
+  const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body), signal: AbortSignal.timeout(timeout) })
   const j = await r.json().catch(() => ({}))
   if (!r.ok) fail(`API 回錯誤 ${r.status}：` + String(j?.error?.message || j?.error || '').slice(0, 200))
   return j

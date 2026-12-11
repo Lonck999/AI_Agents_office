@@ -1,0 +1,53 @@
+import { describe, expect, it } from 'vitest'
+import { chiefCounts, ciOf, diffLines, gateOf, mergedBranchName, parseReview, parseStepRef } from './chief'
+import type { ChiefReport } from './types'
+
+describe('科長', () => {
+  it('讀 PR 說明裡的步驟', () => {
+    expect(parseStepRef('修好登入\n\n步驟：零用金系統 - 登入頁\n')).toEqual({ project: '零用金系統', title: '登入頁' })
+    expect(parseStepRef('步驟: 尾燈 - 外殼 - 第二版')).toEqual({ project: '尾燈', title: '外殼 - 第二版' })
+    expect(parseStepRef('沒有寫')).toBeUndefined()
+    expect(parseStepRef('步驟：只有專案')).toBeUndefined()
+    expect(parseStepRef(null)).toBeUndefined()
+  })
+  it('分支改名', () => expect(mergedBranchName('feature/login')).toBe('(已合併)feature/login'))
+  it('解析 AI 的 review：有問題就不算 ok', () => {
+    expect(parseReview('好的：\n```json\n{"ok":true,"summary":"改了登入","issues":[]}\n```')).toEqual({ ok: true, summary: '改了登入', issues: [] })
+    const r = parseReview('{"ok":true,"summary":"s","issues":[{"path":"a.ts","line":3,"body":"會當掉"},{"path":"b.ts","line":"x","body":"y"},{"body":""}]}')
+    expect(r.ok).toBe(false)
+    expect(r.issues).toEqual([{ path: 'a.ts', line: 3, body: '會當掉' }, { path: 'b.ts', body: 'y' }])
+    expect(() => parseReview('我覺得不錯')).toThrow()
+    expect(() => parseReview('{"ok":true,"issues":[]}')).toThrow(/報告/)
+  })
+  it('從 diff 找出可以留言的行號', () => {
+    const diff = ['diff --git a/a.ts b/a.ts', '--- a/a.ts', '+++ b/a.ts', '@@ -1,3 +1,4 @@', ' x', '-y', '+y2', '+z', ' w',
+      'diff --git a/old.ts b/old.ts', '--- a/old.ts', '+++ /dev/null', '@@ -1 +0,0 @@', '-gone'].join('\n')
+    const m = diffLines(diff)
+    expect([...m.get('a.ts')!]).toEqual([1, 2, 3, 4])
+    expect(m.has('old.ts')).toBe(false)
+  })
+  it('CI 狀態', () => {
+    expect(ciOf([])).toBe('none')
+    expect(ciOf([{ __typename: 'CheckRun', status: 'COMPLETED', conclusion: 'SUCCESS' }, { __typename: 'CheckRun', status: 'COMPLETED', conclusion: 'SKIPPED' }])).toBe('pass')
+    expect(ciOf([{ __typename: 'CheckRun', status: 'IN_PROGRESS' }])).toBe('pending')
+    expect(ciOf([{ __typename: 'CheckRun', status: 'IN_PROGRESS' }, { __typename: 'StatusContext', state: 'FAILURE' }])).toBe('fail')
+  })
+  it('請求合併的條件：AI 沒問題、沒衝突、CI 過、不是草稿', () => {
+    const ok = { verdict: { ok: true, summary: 's', issues: [] } }
+    const good = { isDraft: false, mergeable: 'MERGEABLE', ci: 'pass' }
+    expect(gateOf(ok, good).state).toBe('request')
+    expect(gateOf(ok, { ...good, ci: 'none' }).state).toBe('request')
+    expect(gateOf({ verdict: { ok: false, summary: 's', issues: [] } }, good).state).toBe('issues')
+    expect(gateOf(ok, { ...good, isDraft: true }).reasons[0]).toMatch(/草稿/)
+    expect(gateOf(ok, { ...good, mergeable: 'CONFLICTING' }).reasons[0]).toMatch(/衝突/)
+    expect(gateOf(ok, { ...good, ci: 'pending' }).state).toBe('blocked')
+    expect(gateOf({ verdict: { ...ok.verdict, truncated: true } }, good).state).toBe('blocked')
+    expect(gateOf({}, good).state).toBe('reviewing')
+  })
+  it('各科室待處理件數', () => {
+    const r = (dept: string, state: ChiefReport['state']) => ({ dept, state }) as ChiefReport
+    const list = [r('工作', 'request'), r('工作', 'issues'), r('工作', 'merged'), r('副業', 'request')]
+    expect(chiefCounts(list)).toEqual({ request: 2, issues: 1, open: 3 })
+    expect(chiefCounts(list, '工作')).toEqual({ request: 1, issues: 1, open: 2 })
+  })
+})

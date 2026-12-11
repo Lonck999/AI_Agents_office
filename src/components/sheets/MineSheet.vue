@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { storeToRefs } from 'pinia'
 import { PAGE_URL } from '../../domain/rules'
 import type { Kind } from '../../domain/types'
@@ -61,6 +61,9 @@ async function copy() {
   catch { codeEl.value?.select(); office.toast('請手動複製') }
 }
 import { isLocal, setup } from '../../composables/useLocal'
+import { chiefCounts } from '../../domain/chief'
+const chiefRows = computed(() => Object.entries(store.chiefRepos).filter(([, l]) => l?.length).map(([dept, l]) => ({ dept, repos: l.length, ...chiefCounts(store.chiefReports, dept) })))
+const openChief = (dept: string) => office.openChief(dept)
 </script>
 
 <template>
@@ -80,6 +83,11 @@ import { isLocal, setup } from '../../composables/useLocal'
     <button class="btn wide" type="button" @click="office.openWall()">打開任務牆（{{ waitingCount }} 件待處理・已賺 {{ coinsEarned }} 金幣）</button>
 
     <template v-if="isLocal">
+      <h4>科長</h4>
+      <p v-if="!chiefRows.length" class="ro">還沒有科室綁 repo。到各科室樓層點「科長」設定。</p>
+      <button v-for="c in chiefRows" :key="c.dept" class="btn wide" type="button" @click="openChief(c.dept)">
+        {{ c.dept }}科長：{{ c.request ? c.request + ' 件請求合併' : c.issues ? c.issues + ' 份有問題的報告' : '沒有待處理' }}（{{ c.repos }} 個 repo）
+      </button>
       <h4>AI 與 GitHub</h4>
       <p class="ro">AI：{{ setup.state?.ai?.provider || '還沒連' }}・GitHub：{{ setup.state?.github ? setup.state.github.owner + ' 的 Project #' + setup.state.github.projectNumber : '還沒連' }}</p>
       <button class="btn" type="button" @click="setup.open = true">重新設定 AI 與 GitHub</button>

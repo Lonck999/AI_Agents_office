@@ -1,7 +1,7 @@
 import { ref, shallowRef } from 'vue'
 
 // 3D 引擎（src/three）跟 Vue 之間的橋：引擎只說「開哪個視窗」「跳什麼提示」，畫面交給元件
-export type SheetType = 'item' | 'lounge' | 'board' | 'mine' | 'send' | 'wall' | 'guide' | 'gate' | 'floor' | 'archive'
+export type SheetType = 'item' | 'lounge' | 'board' | 'mine' | 'send' | 'wall' | 'guide' | 'gate' | 'floor' | 'archive' | 'chief'
 export interface SheetState { type: SheetType; props: Record<string, any>; key: number }
 
 // shallowRef：props 裡有 Three.js 物件，不能被 Vue 深層 proxy

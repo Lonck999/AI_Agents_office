@@ -4,6 +4,7 @@ import { HOUR, byGrade, projectTasks, gradeOf, openReqItems } from '../../domain
 import type { Msg } from '../../domain/types'
 import type { Build } from '../build'
 import { C, CLEAR, ball, cyl, emi, mat, put, rbox, setSeed } from '../kit'
+import { isLocal, openSetup, setup } from '../../composables/useLocal'
 import { makeBunny, makeGift, memberHat, plant, roundTable, rug, seat, shelf, sofa, tree, lamp } from '../models'
 
 export function floorLobby(b: Build, g: THREE.Group) {
@@ -21,7 +22,12 @@ function lobby(b: Build, g: THREE.Group) {
   ;[-.8, .8].forEach(dx => put(g, ball(.4, mat(0x8a5a3c, .6), 14, 10), -11 + dx, 2.85, -11.22))
   put(g, rbox(6.4, 1.15, 1.2, mat(C.WHITE, .4)), -11, .58, -7)
   put(g, rbox(6.6, .08, 1.4, mat(C.OAK, .5)), -11, 1.19, -7)
-  const rec = makeBunny('chat', 1, { fur: 0xfbf7f0, tie: true }); rec.position.set(-11, -.1, -8.3); g.add(rec); b.deco(rec, 'bob', 1, .3)
+  const rec = makeBunny('chat', 1, { fur: 0xfbf7f0, tie: true }); rec.position.set(-11, -.1, -8.3); g.add(rec)
+  // 本機版：服務台負責登入自己的 AI 和 GitHub（點櫃台或櫃台人員都會打開設定）
+  if (isLocal.value) {
+    b.deco(rec, 'bob', 1, .3, openSetup)
+    b.signAt(g, -11, 2.6, -7, { f: 1, text: '服務台', sub: setup.state?.ready ? 'AI・GitHub 已登入' : '登入 AI 與 GitHub', act: openSetup })
+  } else b.deco(rec, 'bob', 1, .3)
   sofa(g, -15.8, 3, 3.4, Math.PI / 2); sofa(g, -11, 8, 3.8, Math.PI)
   put(g, rbox(2.4, .4, 1.2, mat(C.WAL, .5)), -12.2, .22, 4.2)
   setSeed(11); tree(g, -17, -10.5, .85); tree(g, -5, -10.5, .85); plant(g, -5, 10.6, 1.2); plant(g, -17, 10.6, 1.2)

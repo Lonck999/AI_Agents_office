@@ -8,6 +8,7 @@ import { createStore } from './store.ts'
 import { createConfig, KEY_PROVIDERS, publicConfig, type KeyProvider, type Provider } from './config.ts'
 import * as ai from './ai.ts'
 import * as github from './github.ts'
+import { createChief } from './chief.ts'
 import type { Project } from '../src/domain/types.ts'
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
@@ -130,7 +131,29 @@ const routes: Record<string, Handler> = {
     return { ok: true, github: gcfg }
   },
   'POST /api/github/sync': async () => syncGithub(),
+  /** 科室綁 repo 用：列出自己的 repo */
+  'GET /api/github/repos': async () => {
+    const s = await github.status()
+    if (!s.loggedIn || !s.login) throw new Error('gh 還沒登入')
+    return { repos: await github.repos(s.login) }
+  },
+  // ---------- 科長 ----------
+  'POST /api/chief/check': async () => { void chief.check(); return { ok: true } }, // 在背景跑，進度看 chiefReports 文件
+  'POST /api/chief/approve': async req => { const { id, sha } = await body(req); return chief.approve(String(id), String(sha)) },
 }
+
+// ---------- 科長：每小時看各科室 repo 的 PR ----------
+const PRIV = 'data/users/' + USER_ID
+let myLogin: string | null = null
+const chief = createChief({
+  getDoc: id => store.get(PRIV, id),
+  setDoc: (id, data) => store.set(PRIV, id, data),
+  getProjects: () => ((store.get(...PROJECTS) as { list?: Project[] })?.list) || [],
+  setProjects: list => store.set(...PROJECTS, { list, updatedAt: new Date().toISOString() }),
+  config: () => config.get(),
+  syncGithub,
+  login: async () => (myLogin ||= (await github.status()).login),
+})
 
 // ---------- 正式版：把 dist/ 當網站 ----------
 const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json' }
@@ -158,4 +181,4 @@ const server = createServer(async (req, res) => {
   if (!h) return send(res, 404, { error: '沒有這個 API' })
   try { send(res, 200, await h(req, res)) } catch (e) { send(res, 400, { error: msg(e) }) }
 })
-server.listen(PORT, '127.0.0.1', () => console.log(`[office] 後端在 http://127.0.0.1:${PORT}（資料：${DATA}）`))
+server.listen(PORT, '127.0.0.1', () => { console.log(`[office] 後端在 http://127.0.0.1:${PORT}（資料：${DATA}）`); chief.start() })

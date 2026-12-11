@@ -30,3 +30,34 @@ export interface Project {
   steps?: Step[]
 }
 export interface ProjectsDoc { list: Project[]; updatedAt?: string }
+
+// ---------- 科長：Code Review 和合併 PR ----------
+export type ChiefState = 'reviewing' | 'issues' | 'blocked' | 'request' | 'merging' | 'merged' | 'closed' | 'error'
+export interface ChiefIssue { path: string; line?: number; body: string }
+export interface ChiefReport {
+  id: string // owner/repo#number
+  dept: string
+  repo: string
+  number: number
+  title: string
+  url: string
+  author: string
+  branch: string
+  base: string
+  sha: string // 科長看的那一版（PR 最新的 commit）
+  state: ChiefState
+  /** AI 看完的結論：ok = 完全沒問題 */
+  verdict?: { ok: boolean; summary: string; issues: ChiefIssue[]; truncated?: boolean }
+  /** 擋住合併的原因（衝突、CI、草稿…） */
+  reasons?: string[]
+  ci?: 'pass' | 'fail' | 'pending' | 'none'
+  /** PR 說明裡寫的「步驟：專案 - 步驟」 */
+  step?: { project: string; title: string }
+  reviewPosted?: boolean
+  reviewedAt?: string
+  mergedAt?: string
+  note?: string // 合併後的補充（分支改名、步驟完成），或錯誤訊息
+  updatedAt: string
+}
+export interface ChiefReposDoc { repos: Record<string, string[]>; updatedAt?: string }
+export interface ChiefReportsDoc { list: ChiefReport[]; checkedAt?: string; nextAt?: string; running?: boolean; error?: string; updatedAt?: string }
