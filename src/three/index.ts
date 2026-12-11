@@ -34,6 +34,7 @@ export interface OfficeApi {
   openWall(focusKey?: string): void
   openArchive(): void
   openChief(dept: string): void
+  openMeeting(): void
   openGuide(): void
   openGate(): void
   openFloor(): void
@@ -55,7 +56,7 @@ export function mountOffice({ stage, store: S }: { stage: HTMLElement; store: St
   const placer = new LabelPlacer()
 
   /* ---------- 蓋大樓 ---------- */
-  const nav: Nav = { go, openLounge: () => openLounge(), openBoard, openMine, openSend, openWall, openGate, lockNow, openArchive, openChief }
+  const nav: Nav = { go, openLounge: () => openLounge(), openBoard, openMine, openSend, openWall, openGate, lockNow, openArchive, openChief, openMeeting }
 
   function clearWorld() {
     rig.world.traverse(o => { if (o instanceof THREE.Mesh) o.geometry.dispose() }) // 材質有快取共用，不丟
@@ -132,6 +133,8 @@ export function mountOffice({ stage, store: S }: { stage: HTMLElement; store: St
   const deskOf = (o: Obj) => { if (o.a && o.m) openItem({ a: o.a, m: o.m }) }
   function openLounge(pre: LoungePre = {}) { openSheet('lounge', { pre }) }
   function openBoard() { openSheet('board') }
+  /** 會議室：局務會議的紀錄 */
+  function openMeeting() { go('partners'); openSheet('meeting') }
   /** 科長（本機版）：局長才看得到，鎖著要先刷卡 */
   function openChief(dept: string) {
     if (!S.isHost) return
@@ -200,7 +203,7 @@ export function mountOffice({ stage, store: S }: { stage: HTMLElement; store: St
 
   return {
     go, turn: d => { rig.yawT += d }, openDesk, cycleSound: () => snd.cycle(), close, toast, play: k => snd.play(k),
-    openItem, openLounge, openBoard, openMine, openSend, openWall, openArchive, openChief, openGuide, openGate, openFloor, setPreview, lockNow,
+    openItem, openLounge, openBoard, openMine, openSend, openWall, openArchive, openChief, openMeeting, openGuide, openGate, openFloor, setPreview, lockNow,
     dispose() {
       cancelAnimationFrame(raf); clearTimeout(rt); stopWatch(); unbind(); snd.dispose()
       removeEventListener('resize', onResize)

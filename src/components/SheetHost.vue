@@ -13,12 +13,13 @@ import GateSheet from './sheets/GateSheet.vue'
 import FloorSheet from './sheets/FloorSheet.vue'
 import ArchiveSheet from './sheets/ArchiveSheet.vue'
 import ChiefSheet from './sheets/ChiefSheet.vue'
+import MeetingSheet from './sheets/MeetingSheet.vue'
 
 const office = useOffice()
 
 const views: Record<string, Component> = {
   item: ItemSheet, lounge: LoungeSheet, board: BoardSheet, mine: MineSheet,
-  send: SendSheet, wall: WallSheet, guide: GuideSheet, gate: GateSheet, floor: FloorSheet, archive: ArchiveSheet, chief: ChiefSheet,
+  send: SendSheet, wall: WallSheet, guide: GuideSheet, gate: GateSheet, floor: FloorSheet, archive: ArchiveSheet, chief: ChiefSheet, meeting: MeetingSheet,
 }
 
 const panel = ref<HTMLElement | null>(null)

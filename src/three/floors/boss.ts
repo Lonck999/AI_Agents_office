@@ -70,7 +70,7 @@ export function floorBoss(b: Build, g: THREE.Group) {
   ;[[-14.6, 5], [-9.4, 5], [-14.6, 7], [-9.4, 7]].forEach(([x, z]) => put(g, rbox(.1, 1, .1, mat(C.CHAR, .4)), x, .5, z))
   ;[-14, -12, -10].forEach(x => { seat(g, x, 4.2, 0x3f4a5e, 0); seat(g, x, 7.8, 0x3f4a5e, Math.PI) })
   put(g, rbox(.1, 1.8, 3.4, mat(C.CHAR, .4)), -17.3, 2, 6); put(g, rbox(.02, 1.6, 3.2, emi(0xbcd3dc, .25), false), -17.24, 2, 6)
-  b.signAt(g, -12, 3.0, .7, { f: 2, go: 'partners', text: '會議室', sub: '局務會議' })
+  b.signAt(g, -12, 3.0, .7, { f: 2, text: '會議室', sub: '局務會議紀錄', act: () => nav.openMeeting() })
 
   // 電梯旁茶水間
   put(g, rbox(1, 1, 6, mat(C.WHITE, .4)), 17.3, .5, 3.5); put(g, rbox(1.1, .08, 6.1, mat(C.MARBLE, .3)), 17.3, 1.03, 3.5)

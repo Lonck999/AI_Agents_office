@@ -20,6 +20,7 @@ export interface Nav {
   openGate(): void
   openArchive(): void
   openChief(dept: string): void
+  openMeeting(): void
   lockNow(): void
 }
 
