@@ -4,7 +4,7 @@ import { fmt, projectStatus, stepProgress } from '../../domain/rules'
 import type { Project, StepStatus } from '../../domain/types'
 import { useOffice } from '../../composables/useOffice'
 import { useOfficeStore } from '../../stores/office'
-import { githubReady, isLocal, setup, syncNow, syncState } from '../../composables/useLocal'
+import { githubReady, isLocal, openSetup, syncNow, syncState } from '../../composables/useLocal'
 
 const office = useOffice()
 const store = useOfficeStore()
@@ -54,7 +54,7 @@ async function github(p: Project) {
   const msg = await store.requestGithub(p.id)
   if (msg) { err.value = msg; return }
   if (githubReady.value) { office.toast('正在建到 GitHub…'); syncNow(true) }
-  else if (isLocal.value) { office.toast('還沒連 GitHub，先到設定連上'); setup.open = true }
+  else if (isLocal.value) { office.toast('還沒連 GitHub，先到 1F 服務大廳連上'); openSetup(true) }
   else office.toast('記下來了，下次請 Claude 同步就會在 GitHub 建好')
 }
 

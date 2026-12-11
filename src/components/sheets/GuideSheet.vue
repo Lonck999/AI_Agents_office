@@ -1,5 +1,8 @@
 <script setup lang="ts">
+import { computed, onUnmounted } from 'vue'
 import { useOffice } from '../../composables/useOffice'
+import { isLocal, setup } from '../../composables/useLocal'
+import SetupWizard from '../SetupWizard.vue'
 import { useOfficeStore } from '../../stores/office'
 
 const office = useOffice()
@@ -9,7 +12,17 @@ const hn = store.memberName(store.hostM)
 interface Step { t: string; d: string; btn?: string; fn?: () => void }
 
 const goLounge = () => { office.go('tea'); office.openLounge() }
-const steps: Step[] = host
+// 本機版：沒設定完、或局長按了「重新設定」才展開設定步驟
+onUnmounted(() => { setup.editing = false }) // 關掉服務大廳就收起「重新設定」
+const showSetup = computed(() => isLocal.value && (!setup.state?.ready || setup.editing))
+const aiName: Record<string, string> = { 'claude-code': 'Claude Code', codex: 'Codex CLI', 'gemini-cli': 'Gemini CLI', anthropic: 'Anthropic API', openai: 'OpenAI API', google: 'Google AI Studio' }
+const localSteps: Step[] = [
+  { t: '在佈告欄新建專案', d: '一樓交流區的佈告欄按「新建專案」，寫名稱和說明。會自動在你的 GitHub Project 建好分類和第一張卡，步驟和進度會同步回來。', btn: '打開佈告欄', fn: () => office.openBoard() },
+  { t: '照任務牆做事', d: '專案的步驟會依截止日排成 SS 到 C 掛在任務牆，越急賞金越多。做完按「完成」，GitHub 上的卡也會改成完成。', btn: '打開任務牆', fn: () => office.openWall() },
+  { t: '讓科長看 PR', d: '每個科室樓層都有科長。點科長綁上這個科室的 repo，他每小時會用你的 AI 做 Code Review，沒問題才請你同意合併。' },
+  { t: '局長室', d: '二樓局長室看各科長的狀況、設門禁密碼。閒置 15 分鐘會自動上鎖。', btn: '去局長室', fn: () => office.openMine() },
+]
+const steps: Step[] = isLocal.value ? localSteps : host
   ? [
       { t: '看任務牆', d: '一樓大廳左邊的軟木板，或「我的辦公室」裡的「打開任務牆」。照 SS 到 C 排好了。', btn: '打開任務牆', fn: () => office.openWall() },
       { t: '交給 Claude 處理', d: '每個任務都有「交給 Claude」，會開新對話把需求帶過去。做好貼回成品、按「送出成品」，賞金入袋，朋友有留 email 會收到通知信。' },
@@ -26,9 +39,18 @@ const steps: Step[] = host
 </script>
 
 <template>
-  <h3 id="sheetTitle">{{ host ? '專案開發局怎麼用' : `歡迎來到 ${hn} 的專案開發局` }}</h3>
-  <p v-if="host" class="ro">把這個頁面的網址傳給朋友，他們就能在這裡發任務給你、在交流區留言。朋友打開時會看到一份給訪客的說明。</p>
-  <p v-else class="ro">這裡每隻熊熊都是 {{ hn }} 正在處理的 AI 對話。你可以請局長幫忙做事，也可以留言聊天。</p>
+  <h3 id="sheetTitle">{{ isLocal ? '服務大廳' : host ? '專案開發局怎麼用' : `歡迎來到 ${hn} 的專案開發局` }}</h3>
+  <template v-if="isLocal">
+    <SetupWizard v-if="showSetup" />
+    <template v-else>
+      <h4>你的 AI 與 GitHub</h4>
+      <p class="ro">AI：{{ aiName[setup.state?.ai?.provider || ''] || setup.state?.ai?.provider }}・GitHub：{{ setup.state?.github?.owner }} 的 Project #{{ setup.state?.github?.projectNumber }}</p>
+      <button class="btn" type="button" @click="setup.editing = true">重新設定</button>
+    </template>
+    <h4>使用說明</h4>
+  </template>
+  <p v-if="host && !isLocal" class="ro">把這個頁面的網址傳給朋友，他們就能在這裡發任務給你、在交流區留言。朋友打開時會看到一份給訪客的說明。</p>
+  <p v-else-if="!isLocal" class="ro">這裡每隻熊熊都是 {{ hn }} 正在處理的 AI 對話。你可以請局長幫忙做事，也可以留言聊天。</p>
   <ol class="guide">
     <li v-for="(s, i) in steps" :key="s.t">
       <b>{{ i + 1 }}</b>
@@ -39,6 +61,6 @@ const steps: Step[] = host
       </div>
     </li>
   </ol>
-  <p v-if="!store.myKey" class="warn">要先登入 claude.ai 才能發任務和留言。沒登入的話只能逛逛：請到 claude.ai 登入後，再重新打開這個網址。</p>
-  <p class="ro">之後想再看這份說明，按標題旁邊的「怎麼用」。</p>
+  <p v-if="!store.myKey && !isLocal" class="warn">要先登入 claude.ai 才能發任務和留言。沒登入的話只能逛逛：請到 claude.ai 登入後，再重新打開這個網址。</p>
+  <p class="ro">之後想再看這份說明，按標題旁邊的「怎麼用」{{ isLocal ? '，或到 1F 服務大廳' : '' }}。</p>
 </template>

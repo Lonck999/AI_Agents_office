@@ -23,11 +23,8 @@ function lobby(b: Build, g: THREE.Group) {
   put(g, rbox(6.4, 1.15, 1.2, mat(C.WHITE, .4)), -11, .58, -7)
   put(g, rbox(6.6, .08, 1.4, mat(C.OAK, .5)), -11, 1.19, -7)
   const rec = makeBunny('chat', 1, { fur: 0xfbf7f0, tie: true }); rec.position.set(-11, -.1, -8.3); g.add(rec)
-  // 本機版：服務台負責登入自己的 AI 和 GitHub（點櫃台或櫃台人員都會打開設定）
-  if (isLocal.value) {
-    b.deco(rec, 'bob', 1, .3, openSetup)
-    b.signAt(g, -11, 2.6, -7, { f: 1, text: '服務台', sub: setup.state?.ready ? 'AI・GitHub 已登入' : '登入 AI 與 GitHub', act: openSetup })
-  } else b.deco(rec, 'bob', 1, .3)
+  // 本機版：服務大廳＝使用說明＋連接自己的 AI 和 GitHub（點招牌或櫃台人員都會打開）
+  b.deco(rec, 'bob', 1, .3, isLocal.value ? () => openSetup() : undefined)
   sofa(g, -15.8, 3, 3.4, Math.PI / 2); sofa(g, -11, 8, 3.8, Math.PI)
   put(g, rbox(2.4, .4, 1.2, mat(C.WAL, .5)), -12.2, .22, 4.2)
   setSeed(11); tree(g, -17, -10.5, .85); tree(g, -5, -10.5, .85); plant(g, -5, 10.6, 1.2); plant(g, -17, 10.6, 1.2)
@@ -35,7 +32,9 @@ function lobby(b: Build, g: THREE.Group) {
   ;[0, Math.PI / 2].forEach(r => { const w = put(g, rbox(2.7, 2.9, .05, CLEAR, false), -11, 1.5, 12.4); w.rotation.y = r })
   put(g, rbox(7, .25, 3.6, mat(C.WHITE, .4)), -11, 3.7, 13.7)
   ;[-13.8, -8.2].forEach(x => put(g, rbox(.12, 3.6, .12, mat(C.ALU, .4)), x, 1.8, 15.3))
-  b.signAt(g, -11, 4.2, -11.5, { f: 1, go: 'lobby', text: '服務大廳' })
+  b.signAt(g, -11, 4.2, -11.5, isLocal.value
+    ? { f: 1, text: '服務大廳', sub: setup.state?.ready ? '使用說明・AI・GitHub 已連接' : '使用說明・連接 AI 與 GitHub', act: () => { b.nav.go('lobby'); openSetup() } }
+    : { f: 1, go: 'lobby', text: '服務大廳' })
 }
 
 /** 交流區：每位成員坐長桌；最近的互動（禮物、來訪、佈告）也會出現在場景裡 */

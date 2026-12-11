@@ -2,6 +2,7 @@
 import { computed, reactive } from 'vue'
 import { api } from '../runtime/api'
 import { runtimeMode } from '../runtime'
+import { ui } from '../bridge'
 
 export interface SetupState {
   ai: { provider: string; ok?: boolean } | null
@@ -9,15 +10,15 @@ export interface SetupState {
   github: { owner: string; projectUrl: string; projectNumber: number } | null
   ready: boolean
 }
-export const setup = reactive<{ state: SetupState | null; open: boolean }>({ state: null, open: false })
+export const setup = reactive<{ state: SetupState | null; editing: boolean }>({ state: null, editing: false })
 export const isLocal = computed(() => runtimeMode.value === 'local')
 export const githubReady = computed(() => isLocal.value && !!setup.state?.github)
 /** 本機版還沒登入 AI 和 GitHub：只能去 1F 服務台設定，其他功能都不能用 */
 export const needsLogin = computed(() => isLocal.value && !!setup.state && !setup.state.ready)
 /** 提示框按了「前往」之後先收起來；想做別的事會再跳出來 */
 export const gate = reactive({ hidden: false })
-/** 打開 1F 服務台的設定精靈 */
-export function openSetup() { setup.open = true; gate.hidden = true }
+/** 打開 1F 服務大廳：使用說明＋連接 AI 與 GitHub（同一個視窗） */
+export function openSetup(edit = false) { gate.hidden = true; if (edit) setup.editing = true; ui.open('guide') }
 
 export async function loadSetup() {
   setup.state = await api<SetupState>('/state')

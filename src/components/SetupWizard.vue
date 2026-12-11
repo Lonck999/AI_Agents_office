@@ -75,17 +75,16 @@ async function saveGh() {
 }
 
 function next() { step.value = 2; loadGh() }
-function done() { setup.open = false; location.reload() } // 重新載入，讓使用者名稱等設定生效
-onMounted(() => { loadAi(); if (setup.state?.ai?.ok && setup.state.github) { /* 已設定過：從頭看也行 */ } })
+function done() { setup.editing = false; location.reload() } // 重新載入，讓使用者名稱等設定生效
+onMounted(loadAi)
 </script>
 
 <template>
-  <div class="setup-scrim" />
-  <section class="setup" role="dialog" aria-modal="true" aria-labelledby="setupTitle" data-nomask>
+  <section class="setup embed" aria-labelledby="setupTitle" data-nomask>
     <p class="steps-nav"><span :class="{ on: step === 1 }">1 連接 AI</span> › <span :class="{ on: step === 2 }">2 連接 GitHub</span> › <span :class="{ on: step === 3 }">3 完成</span></p>
 
     <template v-if="step === 1">
-      <h2 id="setupTitle">連接你自己的 AI</h2>
+      <h4 id="setupTitle">連接你自己的 AI</h4>
       <p class="ro">用你訂閱的 Claude Code、ChatGPT（Codex）、Gemini，或貼 API key。訂閱方案要先在終端機登入對應的 CLI。選一個按「測試並使用」，有回應就連上了。</p>
       <ul class="provs">
         <li v-for="p in provs" :key="p.id" :class="{ on: current === p.id }">
@@ -101,14 +100,13 @@ onMounted(() => { loadAi(); if (setup.state?.ai?.ok && setup.state.github) { /* 
       </ul>
       <p v-if="reply" class="ro ok">AI 回覆：{{ reply }}</p>
       <div class="setup-actions">
-        <button class="btn" type="button" @click="setup.open = false">稍後再說</button>
         <button class="btn" type="button" :disabled="!!busy" @click="loadAi">重新偵測</button>
         <button class="btn primary" type="button" :disabled="!current" @click="next">下一步：連 GitHub</button>
       </div>
     </template>
 
     <template v-else-if="step === 2">
-      <h2 id="setupTitle">連接你自己的 GitHub</h2>
+      <h4 id="setupTitle">連接你自己的 GitHub</h4>
       <p class="ro">用電腦上的 GitHub CLI（gh）登入，token 由 gh 自己保管。佈告欄新建專案時，會自動在你的 GitHub Project 加上分類、建第一張卡（草稿卡，不屬於任何 repo），步驟和進度也會同步回來。</p>
       <div v-if="!gh" class="ro">檢查中…</div>
       <div v-else-if="!gh.installed" class="ro">還沒安裝 gh：到 <a href="https://cli.github.com" target="_blank" rel="noopener">cli.github.com</a> 安裝後按「重新檢查」。</div>
@@ -116,7 +114,7 @@ onMounted(() => { loadAi(); if (setup.state?.ai?.ok && setup.state.github) { /* 
       <div v-else-if="!gh.scopesOk" class="ro">gh 的權限不夠（要 project）：在終端機跑 <code>gh auth refresh -s project</code>，再按「重新檢查」。</div>
       <template v-else-if="targets">
         <p class="ro ok">已登入：{{ gh.login }}</p>
-        <h4>放專案的 GitHub Project</h4>
+        <h5>放專案的 GitHub Project</h5>
         <label class="opt"><input v-model="proj.mode" type="radio" value="create"> 建一個新的：<input v-model="proj.title" :disabled="proj.mode !== 'create'" maxlength="40" aria-label="新專案名稱"></label>
         <label class="opt"><input v-model="proj.mode" type="radio" value="pick" :disabled="!targets.projects.length"> 用現有的：
           <select v-model.number="proj.number" :disabled="proj.mode !== 'pick'" aria-label="現有的 GitHub Project" @change="inspect">
@@ -138,10 +136,10 @@ onMounted(() => { loadAi(); if (setup.state?.ai?.ok && setup.state.github) { /* 
     </template>
 
     <template v-else>
-      <h2 id="setupTitle">都連好了</h2>
+      <h4 id="setupTitle">都連好了</h4>
       <p class="ro">AI：{{ provs.find(p => p.id === current)?.name }}</p>
       <p class="ro">GitHub：<a :href="setup.state?.github?.projectUrl" target="_blank" rel="noopener">{{ setup.state?.github?.projectUrl }}</a></p>
-      <p class="ro">到 1F 佈告欄按「新建專案」，就會自動建到你的 GitHub。設定之後可以在 1F 服務台或「局長室」重新打開。</p>
+      <p class="ro">到 1F 佈告欄按「新建專案」，就會自動建到你的 GitHub。之後要改設定，回到 1F 服務大廳就可以。</p>
       <div class="setup-actions"><button class="btn primary" type="button" @click="done">開始使用</button></div>
     </template>
 

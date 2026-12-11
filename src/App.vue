@@ -13,9 +13,8 @@ import SheetHost from './components/SheetHost.vue'
 import ToastMsg from './components/ToastMsg.vue'
 import { createTextMask } from './composables/useTextMask'
 import { sheet, ui } from './bridge'
-import SetupWizard from './components/SetupWizard.vue'
 import LoginGate from './components/LoginGate.vue'
-import { gate, isLocal, loadSetup, needsLogin, setup } from './composables/useLocal'
+import { gate, isLocal, loadSetup, needsLogin } from './composables/useLocal'
 import { watchChiefRequests } from './composables/useChiefNotify'
 
 const store = useOfficeStore()
@@ -30,10 +29,12 @@ const activity = () => store.touch()
 const ACT = ['pointerdown', 'keydown', 'wheel'] as const
 let mask: ReturnType<typeof createTextMask> | null = null
 
-// 還沒登入：除了服務台的設定，其他視窗一律不開，改跳回提示框
-watch(sheet, s => { if (s && needsLogin.value) { ui.close(); gate.hidden = false } })
-// 設定精靈關掉時還沒設定完：提示框再出來
-watch(() => setup.open, open => { if (!open && needsLogin.value) gate.hidden = false })
+// 還沒登入：只能開服務大廳（使用說明＋連接 AI 與 GitHub），其他視窗一律不開，改跳回提示框；服務大廳關掉也一樣
+watch(sheet, (s, old) => {
+  if (!needsLogin.value) return
+  if (s && s.type !== 'guide') { ui.close(); gate.hidden = false }
+  else if (!s && old?.type === 'guide') gate.hidden = false
+})
 
 onBeforeUnmount(() => {
   office.value?.dispose()
@@ -53,7 +54,7 @@ onMounted(async () => {
   if (isLocal.value) watchChiefRequests(() => store.chiefReports, r => office.value?.openChief(r.dept))
   const firstVisit = !localStorage.getItem('jo_guided')
   const { owner } = await store.connect()
-  if (firstVisit && !owner) setTimeout(() => office.value?.openGuide(), 1200)
+  if (firstVisit && !owner && !isLocal.value) setTimeout(() => office.value?.openGuide(), 1200)
 })
 </script>
 
@@ -67,6 +68,5 @@ onMounted(async () => {
     <SheetHost />
   </template>
   <ToastMsg />
-  <LoginGate v-if="office && needsLogin && !gate.hidden && !setup.open" />
-  <SetupWizard v-if="setup.open" />
+  <LoginGate v-if="office && needsLogin && !gate.hidden" />
 </template>

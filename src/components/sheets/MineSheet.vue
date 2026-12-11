@@ -60,7 +60,7 @@ async function copy() {
   try { await navigator.clipboard.writeText(syncText); office.toast('複製好了') }
   catch { codeEl.value?.select(); office.toast('請手動複製') }
 }
-import { isLocal, setup } from '../../composables/useLocal'
+import { isLocal, openSetup, setup } from '../../composables/useLocal'
 import { chiefCounts } from '../../domain/chief'
 const chiefRows = computed(() => Object.entries(store.chiefRepos).filter(([, l]) => l?.length).map(([dept, l]) => ({ dept, repos: l.length, ...chiefCounts(store.chiefReports, dept) })))
 const openChief = (dept: string) => office.openChief(dept)
@@ -90,7 +90,7 @@ const openChief = (dept: string) => office.openChief(dept)
       </button>
       <h4>AI 與 GitHub</h4>
       <p class="ro">AI：{{ setup.state?.ai?.provider || '還沒連' }}・GitHub：{{ setup.state?.github ? setup.state.github.owner + ' 的 Project #' + setup.state.github.projectNumber : '還沒連' }}</p>
-      <button class="btn" type="button" @click="setup.open = true">重新設定 AI 與 GitHub</button>
+      <button class="btn" type="button" @click="openSetup(true)">到 1F 服務大廳重新設定</button>
     </template>
     <h4>門禁</h4>
     <p class="ro">{{ DOOR_TEXT[door] }}</p>
