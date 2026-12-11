@@ -1,0 +1,161 @@
+// 專案開發局的本機後端：只聽 127.0.0.1，替代 claude.ai artifact 的資料庫、使用者、AI，另外接使用者自己的 GitHub
+//   node server/index.ts          （npm run dev 會一起開；npm start 會順便把 dist/ 當網站）
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import { existsSync, readFileSync, statSync } from 'node:fs'
+import { extname, join, normalize, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { createStore } from './store.ts'
+import { createConfig, KEY_PROVIDERS, publicConfig, type KeyProvider, type Provider } from './config.ts'
+import * as ai from './ai.ts'
+import * as github from './github.ts'
+import type { Project } from '../src/domain/types.ts'
+
+const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
+const DATA = process.env.OFFICE_DATA || join(ROOT, 'data')
+const PORT = Number(process.env.OFFICE_PORT || 5180)
+export const USER_ID = 'local'
+const PROJECTS = ['data/users/' + USER_ID, 'projects'] as const
+
+const store = createStore(DATA)
+const config = createConfig(DATA)
+
+// ---------- 小工具 ----------
+function send(res: ServerResponse, code: number, body: unknown) {
+  res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
+  res.end(JSON.stringify(body))
+}
+async function body(req: IncomingMessage): Promise<any> {
+  let size = 0; const chunks: Buffer[] = []
+  for await (const c of req) { size += c.length; if (size > 2 << 20) throw new Error('資料太大'); chunks.push(c as Buffer) }
+  return chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {}
+}
+const msg = (e: unknown) => (e instanceof Error ? e.message : String(e))
+
+/** 只接受本機來的請求：Host 一定要是 localhost／127.0.0.1（擋 DNS rebinding），寫入的請求要帶自訂標頭（擋別的網站偷送） */
+function trusted(req: IncomingMessage) {
+  const host = (req.headers.host || '').replace(/:\d+$/, '')
+  if (!['localhost', '127.0.0.1', '[::1]'].includes(host)) return false
+  if (req.method === 'GET' && req.url?.startsWith('/api/events')) return true
+  return req.headers['x-office'] === '1'
+}
+
+// ---------- 即時更新：Server-Sent Events，只通知「哪份文件變了」，內容再用 /api/db 拿 ----------
+const clients = new Set<ServerResponse>()
+store.onChange((path, id) => { for (const c of clients) c.write(`data: ${JSON.stringify({ path, id })}\n\n`) })
+
+// ---------- GitHub 同步：同時只跑一個 ----------
+let syncing: Promise<unknown> | null = null
+async function syncGithub() {
+  const gcfg = config.get().github
+  if (!gcfg) throw new Error('還沒連上 GitHub，請先到設定完成。')
+  if (syncing) return syncing
+  syncing = (async () => {
+    const doc = (store.get(...PROJECTS) as { list?: Project[] }) || { list: [] }
+    const log: string[] = []
+    const list = await github.sync(gcfg, structuredClone(doc.list || []), s => log.push(s))
+    // 同步期間使用者可能又改了（新建、結案）：以最新的為準，只換掉步驟和 GitHub 狀態
+    const latest = ((store.get(...PROJECTS) as { list?: Project[] })?.list) || []
+    const merged = latest.map(p => { const s = list.find(x => x.id === p.id); return s ? { ...p, github: s.github, steps: s.steps } : p })
+    store.set(...PROJECTS, { list: merged, updatedAt: new Date().toISOString() })
+    return { ok: true, log }
+  })().finally(() => { syncing = null })
+  return syncing
+}
+
+// ---------- 路由 ----------
+type Handler = (req: IncomingMessage, res: ServerResponse) => Promise<unknown>
+const routes: Record<string, Handler> = {
+  'GET /api/health': async () => ({ ok: true, app: 'ai-agents-office' }),
+  'GET /api/state': async () => ({ ...publicConfig(config.get()), userId: USER_ID }),
+  'GET /api/db': async () => store.all(),
+  'PUT /api/db': async req => {
+    const { path, id, data } = await body(req)
+    if (typeof path !== 'string' || typeof id !== 'string' || !path || !id) throw new Error('path 和 id 必填')
+    store.set(path, id, data)
+    return { ok: true }
+  },
+
+  // AI
+  'GET /api/ai/detect': async () => ({ providers: ai.PROVIDERS, detected: await ai.detect(config.get()), current: config.get().ai || null }),
+  'POST /api/ai/key': async req => {
+    const { provider, key } = await body(req)
+    if (!KEY_PROVIDERS.includes(provider)) throw new Error('不認得的 AI')
+    config.update(c => ({ ...c, keys: { ...c.keys, [provider as KeyProvider]: String(key || '').trim() || undefined } }))
+    return { ok: true }
+  },
+  'POST /api/ai/test': async req => {
+    const { provider } = await body(req) as { provider: Provider }
+    if (!ai.PROVIDERS.some(p => p.id === provider)) throw new Error('不認得的 AI')
+    const reply = await ai.test(config.get(), provider)
+    config.update(c => ({ ...c, ai: { provider, ok: true, model: c.ai?.provider === provider ? c.ai.model : undefined } }))
+    return { ok: true, reply }
+  },
+  'POST /api/ai/sample': async req => {
+    const { prompt } = await body(req)
+    if (!config.get().ai?.ok) throw new Error('還沒連上 AI，請先到設定完成。')
+    return { text: await ai.sample(config.get(), String(prompt || '').slice(0, 20000)) }
+  },
+
+  // GitHub
+  'GET /api/github/status': async () => github.status(),
+  'GET /api/github/targets': async () => {
+    const s = await github.status()
+    if (!s.loggedIn || !s.login) throw new Error('gh 還沒登入')
+    return { login: s.login, ...(await github.targets(s.login)) }
+  },
+  'POST /api/github/inspect': async req => {
+    const { number } = await body(req)
+    const s = await github.status()
+    return github.inspect(s.login!, Number(number))
+  },
+  /** 存設定：project 是 { create: true, title } 或 { number }。步驟建成草稿卡，不需要 repo */
+  'POST /api/github/setup': async req => {
+    const { project } = await body(req)
+    const s = await github.status()
+    if (!s.loggedIn || !s.login) throw new Error('gh 還沒登入')
+    const owner = s.login
+    let number: number, id: string, url: string, status
+    if (project?.create) {
+      const c = await github.createBoard(owner, project.title || '專案開發局')
+      number = c.number; id = c.id; url = c.url; status = { todo: '未進行', doing: '進行中', done: '完成', paused: '已暫停' }
+    } else {
+      number = Number(project?.number)
+      const info = await github.inspect(owner, number)
+      if (!info.status) throw new Error(`這個專案的 Status 欄位認不出「未進行／進行中／完成」（目前是：${info.statusOptions.join('、') || '沒有'}），請換一個或建新的。`)
+      if (info.missing.length) await github.fixFields(owner, number) // 只補缺的欄位，不動既有的
+      id = info.id; url = info.url; status = info.status
+    }
+    const gcfg = { owner, ownerType: 'User' as const, projectNumber: number, projectId: id, projectUrl: url, field: '專案', status }
+    config.update(c => ({ ...c, github: gcfg }))
+    return { ok: true, github: gcfg }
+  },
+  'POST /api/github/sync': async () => syncGithub(),
+}
+
+// ---------- 正式版：把 dist/ 當網站 ----------
+const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json' }
+function serveStatic(req: IncomingMessage, res: ServerResponse) {
+  const dist = join(ROOT, 'dist')
+  const rel = normalize(decodeURIComponent((req.url || '/').split('?')[0])).replace(/^(\.\.[/\\])+/, '')
+  let file = join(dist, rel)
+  if (!file.startsWith(dist) || !existsSync(file) || statSync(file).isDirectory()) file = join(dist, 'index.html')
+  if (!existsSync(file)) { res.writeHead(404).end('還沒打包：請先跑 npm run build，或用 npm run dev'); return }
+  res.writeHead(200, { 'content-type': TYPES[extname(file)] || 'application/octet-stream' })
+  res.end(readFileSync(file))
+}
+
+const server = createServer(async (req, res) => {
+  if (!req.url?.startsWith('/api/')) return serveStatic(req, res)
+  if (!trusted(req)) return send(res, 403, { error: '只接受本機的請求' })
+  if (req.url.startsWith('/api/events')) {
+    res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' })
+    res.write(': hi\n\n'); clients.add(res)
+    const ping = setInterval(() => res.write(': ping\n\n'), 25000)
+    req.on('close', () => { clearInterval(ping); clients.delete(res) })
+    return
+  }
+  const h = routes[`${req.method} ${req.url.split('?')[0]}`]
+  if (!h) return send(res, 404, { error: '沒有這個 API' })
+  try { send(res, 200, await h(req, res)) } catch (e) { send(res, 400, { error: msg(e) }) }
+})
+server.listen(PORT, '127.0.0.1', () => console.log(`[office] 後端在 http://127.0.0.1:${PORT}（資料：${DATA}）`))

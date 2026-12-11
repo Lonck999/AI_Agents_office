@@ -186,11 +186,12 @@ export const useOfficeStore = defineStore('office', () => {
     projects.value = list
     return ''
   }
-  async function addProject(rawName: string, rawDesc: string) {
+  /** github：本機版連好 GitHub 時，新建就直接標成要建到 GitHub */
+  async function addProject(rawName: string, rawDesc: string, github = false) {
     const name = rawName.trim(), desc = rawDesc.trim()
     const err = projectError(name, desc, projects.value.map(p => p.name))
     if (err) return err
-    return saveProjects([...projects.value, { id: newId(), name, desc, status: 'open', createdAt: new Date().toISOString() }])
+    return saveProjects([...projects.value, { id: newId(), name, desc, status: 'open', createdAt: new Date().toISOString(), ...(github && { github: { state: 'requested' as const } }) }])
   }
   const patchProject = (id: string, f: (p: Project) => Project) => saveProjects(projects.value.map(p => (p.id === id ? f(p) : p)))
   const closeProject = (id: string) => patchProject(id, p => ({ ...p, status: 'closed', closedAt: new Date().toISOString() }))

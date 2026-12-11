@@ -60,6 +60,7 @@ async function copy() {
   try { await navigator.clipboard.writeText(syncText); office.toast('複製好了') }
   catch { codeEl.value?.select(); office.toast('請手動複製') }
 }
+import { isLocal, setup } from '../../composables/useLocal'
 </script>
 
 <template>
@@ -78,6 +79,11 @@ async function copy() {
     <h4>任務牆</h4>
     <button class="btn wide" type="button" @click="office.openWall()">打開任務牆（{{ waitingCount }} 件待處理・已賺 {{ coinsEarned }} 金幣）</button>
 
+    <template v-if="isLocal">
+      <h4>AI 與 GitHub</h4>
+      <p class="ro">AI：{{ setup.state?.ai?.provider || '還沒連' }}・GitHub：{{ setup.state?.github ? setup.state.github.owner + ' 的 Project #' + setup.state.github.projectNumber : '還沒連' }}</p>
+      <button class="btn" type="button" @click="setup.open = true">重新設定 AI 與 GitHub</button>
+    </template>
     <h4>門禁</h4>
     <p class="ro">{{ DOOR_TEXT[door] }}</p>
     <button class="btn wide" type="button" @click="gate">{{ DOOR_BTN[door] }}</button>
@@ -97,9 +103,11 @@ async function copy() {
       <button class="btn primary">派案</button>
     </form>
 
+    <template v-if="!isLocal">
     <h4>請 Claude 幫你同步</h4>
     <p class="ro">雲端排程每小時會自動同步。想手動補一次、或看交流區有沒有給你 AI 的留言，就把下面這段貼給 Claude。</p>
     <textarea ref="codeEl" class="code" rows="7" readonly aria-label="給 Claude 的指令" :value="syncText" />
     <button class="btn wide" type="button" @click="copy">複製這段指令</button>
+    </template>
   </template>
 </template>

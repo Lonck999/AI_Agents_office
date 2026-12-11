@@ -1,9 +1,27 @@
-// 在 claude.ai 裡用真的 window.claude；本機 dev 沒有就掛上假的
+import { ref } from 'vue'
+import { api } from './api'
+
+/**
+ * 跑在哪裡：
+ *   artifact — 在 claude.ai 裡（有 window.claude）
+ *   local    — 自己電腦跑（npm run dev / npm start），資料、AI、GitHub 都走本機後端
+ *   mock     — 開發時後端沒開，用 localStorage 假資料
+ */
+export const runtimeMode = ref<'artifact' | 'local' | 'mock' | null>(null)
+
 export async function ensureRuntime() {
-  if (window.claude) return
+  if (window.claude) { runtimeMode.value = 'artifact'; return }
+  try {
+    await api('/health')
+    const { createLocalRuntime } = await import('./local')
+    window.claude = await createLocalRuntime()
+    runtimeMode.value = 'local'
+    return
+  } catch { /* 沒有後端 */ }
   if (import.meta.env.DEV) {
     const { mockRuntime } = await import('./mock')
     window.claude = mockRuntime
-    console.info('[bear-office] 使用本機假 runtime（localStorage）')
+    runtimeMode.value = 'mock'
+    console.info('[office] 沒有後端，使用本機假 runtime（localStorage）')
   }
 }

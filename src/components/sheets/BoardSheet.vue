@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { fmt, projectStatus, stepProgress } from '../../domain/rules'
 import type { Project, StepStatus } from '../../domain/types'
 import { useOffice } from '../../composables/useOffice'
 import { useOfficeStore } from '../../stores/office'
+import { githubReady, isLocal, setup, syncNow, syncState } from '../../composables/useLocal'
 
 const office = useOffice()
 const store = useOfficeStore()
@@ -27,10 +28,11 @@ const busy = ref(false)
 async function add() {
   if (!store.isUnlocked) return office.openGate()
   busy.value = true
-  err.value = await store.addProject(name.value, desc.value)
+  err.value = await store.addProject(name.value, desc.value, githubReady.value)
   busy.value = false
   if (err.value) return
-  office.toast(`「${name.value.trim()}」貼上佈告欄了`)
+  office.toast(githubReady.value ? `「${name.value.trim()}」貼上佈告欄，正在建到 GitHub…` : `「${name.value.trim()}」貼上佈告欄了`)
+  if (githubReady.value) syncNow(true)
   name.value = ''; desc.value = ''; adding.value = false
 }
 
@@ -50,8 +52,13 @@ async function reopen(p: Project) {
 async function github(p: Project) {
   if (!store.isUnlocked) return office.openGate()
   const msg = await store.requestGithub(p.id)
-  if (msg) err.value = msg; else office.toast('記下來了，下次請 Claude 同步就會在 GitHub 建好')
+  if (msg) { err.value = msg; return }
+  if (githubReady.value) { office.toast('正在建到 GitHub…'); syncNow(true) }
+  else if (isLocal.value) { office.toast('還沒連 GitHub，先到設定連上'); setup.open = true }
+  else office.toast('記下來了，下次請 Claude 同步就會在 GitHub 建好')
 }
+
+onMounted(() => syncNow()) // 本機版：打開佈告欄就跟 GitHub 同步一次（一分鐘內不重跑）
 
 const pct = (p: Project) => { const { done, total } = stepProgress(p.steps); return total ? Math.round((done / total) * 100) : 0 }
 const progressText = (p: Project) => { const { done, total } = stepProgress(p.steps); return total ? `${done}/${total} 步` : '還沒有步驟' }
@@ -70,7 +77,8 @@ function span(p: Project) {
   <h3 id="sheetTitle">佈告欄</h3>
 
   <template v-if="mine">
-    <h4>專案</h4>
+    <h4>專案<template v-if="githubReady"> <button class="btn link-plain sync" type="button" :disabled="syncState.busy" @click="syncNow(true)">{{ syncState.busy ? '同步中…' : '跟 GitHub 同步' }}</button></template></h4>
+    <p v-if="syncState.error" class="ro err" role="alert">GitHub 同步失敗：{{ syncState.error }}</p>
     <ul v-if="open.length" class="projects">
       <li v-for="p in open" :key="p.id" class="proj">
         <button class="head" type="button" :aria-expanded="expanded === p.id" @click="expanded = expanded === p.id ? null : p.id">
@@ -91,7 +99,7 @@ function span(p: Project) {
           <p v-else class="ro">還沒有步驟。連上 GitHub 之後，在 GitHub 專案裡加的步驟會同步到這裡。</p>
           <div class="row">
             <a v-if="p.github?.state === 'linked' && p.github.url" class="btn" :href="p.github.url" target="_blank" rel="noopener">在 GitHub 打開</a>
-            <span v-else-if="p.github?.state === 'requested'" class="ro pending">等 Claude 同步時建到 GitHub</span>
+            <span v-else-if="p.github?.state === 'requested'" class="ro pending">{{ githubReady ? (syncState.busy ? '正在建到 GitHub…' : '等下次同步建到 GitHub') : '等 Claude 同步時建到 GitHub' }}</span>
             <button v-else class="btn" type="button" @click="github(p)">連上 GitHub</button>
             <button class="btn danger" :class="{ armed: armed === p.id }" type="button" @click="close(p)">{{ armed === p.id ? '確定結案' : '結案' }}</button>
           </div>

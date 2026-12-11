@@ -12,6 +12,8 @@ import EmptyState from './components/EmptyState.vue'
 import SheetHost from './components/SheetHost.vue'
 import ToastMsg from './components/ToastMsg.vue'
 import { createTextMask } from './composables/useTextMask'
+import SetupWizard from './components/SetupWizard.vue'
+import { isLocal, loadSetup, setup } from './composables/useLocal'
 
 const store = useOfficeStore()
 const stage = ref<HTMLElement | null>(null)
@@ -32,6 +34,7 @@ onBeforeUnmount(() => {
 })
 onMounted(async () => {
   await ensureRuntime()
+  if (isLocal.value) await loadSetup().catch(e => console.error('[setup]', e)) // 本機版：沒設定過就跳出設定精靈
   office.value = mountOffice({ stage: stage.value!, store }) // 先蓋大樓，資料到了再補人
   mask = createTextMask(document.getElementById('app')!)
   watch(masked, on => {
@@ -54,4 +57,5 @@ onMounted(async () => {
     <SheetHost />
   </template>
   <ToastMsg />
+  <SetupWizard v-if="setup.open" />
 </template>

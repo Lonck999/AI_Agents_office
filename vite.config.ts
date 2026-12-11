@@ -5,4 +5,6 @@ import vue from '@vitejs/plugin-vue'
 export default defineConfig({
   base: './',
   plugins: [vue()],
+  // 本機版：/api 轉給後端（server/index.ts，npm run dev 會一起開）
+  server: { proxy: { '/api': { target: 'http://127.0.0.1:5180' } } },
 })

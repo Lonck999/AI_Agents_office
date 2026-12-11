@@ -1,14 +1,52 @@
 # AI_Agents_office（專案開發局）
 
+一棟 3D 的 AI 辦公大樓：每個科室一層樓，你的 AI 對話是承辦人；佈告欄管專案、任務牆照急迫程度發金幣，
+專案和步驟會跟你自己的 GitHub Projects 同步。
+
+## 開始用（本機版）
+
+需要：**Node 22.18 以上**、[GitHub CLI（gh）](https://cli.github.com)，以及下面任一種 AI：
+
+| AI | 怎麼準備 |
+|---|---|
+| Claude（Claude Code 訂閱） | 裝 [Claude Code](https://claude.com/claude-code)，在終端機跑 `claude` 登入 |
+| ChatGPT（Codex CLI 訂閱） | `npm i -g @openai/codex`，跑 `codex login` |
+| Gemini（Gemini CLI） | `npm i -g @google/gemini-cli`，跑 `gemini` 登入 |
+| API key | Anthropic / OpenAI / Google AI Studio 任一把 key（按用量計費） |
+
 ```bash
+gh auth login                       # 還沒登入的話；權限要有 project（不夠就 gh auth refresh -s project）
 npm install
-npm run dev      # 本機開發：自動掛假 runtime，資料存 localStorage（key: bear-office:mockdb）
-npm run build    # 輸出 dist/，可直接當 claude.ai artifact 發布（base: './'）
-npm test         # Vitest：domain 規則、樓層表、store（接假 runtime）
+npm run dev                         # 開 http://localhost:5173
 ```
+
+第一次打開會跳出設定精靈：
+
+1. **連接 AI**：自動偵測 Claude Code／Codex／Gemini CLI 有沒有裝、有沒有登入，也可以貼 API key；按「測試並使用」有回應就連上了。
+2. **連接 GitHub**：用 gh 的登入。可以建一個新的 GitHub Project（Status、專案、Start date、Target date 欄位會自動設好），或選現有的（缺欄位會自動補上，只加不改）。
+
+之後在 1F 佈告欄「新建專案」，就會自動在你的 GitHub Project 加上分類、建第一張「專案規劃」草稿卡（不屬於任何 repo）；
+打開佈告欄或任務牆會自動把步驟和進度同步回來。設定可以在「局長室」重新打開。
+
+- 資料和設定都在 `data/`（不進 git）。API key 存在 `data/config.json`（權限 600），不會傳到網頁。
+- 後端只聽 `127.0.0.1:5180`，而且只接受本機頁面送來的請求。
+- `npm start`：打包後只開後端，網址 http://127.0.0.1:5180。
+
+## 開發
+
+```bash
+npm run dev      # 後端（server/）+ Vite；後端沒開時頁面會改用 localStorage 假資料
+npm run build    # 輸出 dist/；也可以直接當 claude.ai artifact 發布（base: './'，在 claude.ai 裡用 window.claude）
+npm test         # Vitest：domain 規則、樓層表、store、本機後端
+```
+
+GitHub 上的寫法：每個專案是 Project 裡「專案」單選欄位的一個選項；
+每個步驟是 Project 上一張卡（我們建草稿卡，要寫程式時可以在 GitHub 上轉成某個 repo 的 issue，同步照樣讀得到），標題「專案名稱 - 步驟」，欄位 Status（未進行／進行中／完成／已暫停，英文的 Todo／In Progress／Done 也認得）、Start date、Target date。
 
 ## 結構
 ```
+server/                       本機後端（Node 直接跑 TS）：index.ts 路由、store.ts 資料、config.ts 設定、ai.ts、github.ts
+scripts/                      dev.mjs（一起開前後端）、github-sync.mjs（artifact 版手動同步）
 src/
 ├─ App.vue                    掛 #stage、啟動引擎、store.connect()、provide 引擎導覽 api
 ├─ domain/                    純資料規則與型別（無 Vue、無 Three.js），引擎和元件共用
@@ -27,7 +65,8 @@ src/
 ├─ audio/sound.ts             Web Audio 合成音效
 ├─ bridge.ts                  引擎 → Vue：view（看哪裡）、labels（3D 標籤）、sheet、toast
 ├─ composables/useOffice.ts   useOffice()：引擎導覽動作（切樓層、開視窗、音效）
-├─ runtime/                   window.claude 型別、本機假 runtime、假資料
+├─ runtime/                   window.claude 型別；local.ts 接本機後端、mock.ts 假資料
+├─ composables/useLocal.ts    本機版：設定狀態、GitHub 同步
 └─ components/                TopBar・FloorChips・DockBar・LabelLayer/LabelTag・EmptyState・ToastMsg
                               SheetHost + sheets/（8 個彈出視窗）・ReqRow・CoinTag・LinkText
 ```

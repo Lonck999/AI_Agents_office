@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { storeToRefs } from 'pinia'
 import type { ReqDoc, ReqItem } from '../../domain/types'
 import { GRADES, byGrade, dueText, fmt, gradeOf, wallBuckets, type Task } from '../../domain/rules'
@@ -7,6 +7,7 @@ import { useOffice } from '../../composables/useOffice'
 import { useOfficeStore } from '../../stores/office'
 import CoinTag from '../CoinTag.vue'
 import ReqRow from '../ReqRow.vue'
+import { githubReady, syncNow } from '../../composables/useLocal'
 
 const office = useOffice()
 const store = useOfficeStore()
@@ -30,6 +31,7 @@ const cols = computed(() => [
 const tasks = computed(() => [...bk.value.late, ...bk.value.doing, ...bk.value.todo])
 const hasAny = computed(() => tasks.value.length + bk.value.done.length > 0)
 const todo = computed(() => tasks.value.length + all.value.filter(r => r.x.status !== 'done').length)
+onMounted(() => syncNow()) // 本機版：打開任務牆就跟 GitHub 同步一次
 const armed = ref('')
 async function finish(t: Task) {
   if (!store.isUnlocked) return office.openGate()
@@ -38,6 +40,7 @@ async function finish(t: Task) {
   armed.value = ''
   const msg = await store.completeStep(t.p.id, t.i)
   office.toast(msg || `任務完成！+${t.g.c} 金幣`)
+  if (!msg && githubReady.value) syncNow(true) // 馬上把 GitHub 也改成完成
 }
 const groups = computed(() =>
   GRADES
