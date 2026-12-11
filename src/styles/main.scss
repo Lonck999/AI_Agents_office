@@ -1,0 +1,10 @@
+// 全站樣式：每個區塊一個 partial
+@use 'tokens';
+@use 'base';
+@use 'floor';
+@use 'motion';
+@use 'board';
+@use 'wall';
+@use 'setup';
+@use 'gate';
+@use 'chief';

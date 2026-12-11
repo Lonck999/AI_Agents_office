@@ -1,0 +1,18 @@
+// 顏色、字型（CSS 變數：深淺色主題在執行時切換，所以不用 SCSS 變數）
+/* Layout: full-screen isometric 3D office tower (3 floors, frosted-glass skin); floating glass header with floor + room chips; bottom sheet for details and lists */
+:root{
+  --bg:#e9ece4; --ink:#2f3a33; --muted:#5f6a62;
+  --glass:rgba(255,255,255,.86); --line:rgba(47,58,51,.14);
+  --accent:#d9733b; --code:#2f7a66; --codex:#4a5a8a;
+  --pending:#f2b632; --running:#5b8def; --done:#3f9a68; --late:#c8442f;
+  --sheet:#fbfaf6; --coin:#8a5f00;
+  --f-display:"Huninn","Noto Sans TC",system-ui,sans-serif;
+  --f-body:"Noto Sans TC",system-ui,-apple-system,sans-serif;
+  --f-mono:"JetBrains Mono",ui-monospace,Menlo,monospace;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --bg:#1d2320; --ink:#eef1ec; --muted:#aab4ad;
+  --glass:rgba(32,40,36,.88); --line:rgba(238,241,236,.16); --sheet:#232b27; --late:#ff7a62; --coin:#f2c75c; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#1d2320; --ink:#eef1ec; --muted:#aab4ad;
+  --glass:rgba(32,40,36,.88); --line:rgba(238,241,236,.16); --sheet:#232b27; --late:#ff7a62; --coin:#f2c75c; color-scheme:dark}

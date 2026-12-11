@@ -1,0 +1,6 @@
+// 本機版：還沒登入的提示框
+/* 本機版：還沒登入 AI 和 GitHub 的提示框（水平垂直置中） */
+.gate-box{position:fixed;z-index:51;left:50%;top:50%;transform:translate(-50%,-50%);width:min(420px,calc(100vw - 32px));
+  background:var(--sheet);color:var(--ink);border-radius:22px;padding:26px 24px 22px;text-align:center;box-shadow:0 20px 60px rgba(0,0,0,.35)}
+.gate-box p{margin:0 0 18px;font-size:16px;line-height:1.7;font-weight:600}
+.gate-box .btn{padding:10px 20px}

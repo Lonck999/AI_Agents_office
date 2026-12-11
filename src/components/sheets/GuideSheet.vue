@@ -17,7 +17,7 @@ onUnmounted(() => { setup.editing = false }) // 關掉服務大廳就收起「�
 const showSetup = computed(() => isLocal.value && (!setup.state?.ready || setup.editing))
 const aiName: Record<string, string> = { 'claude-code': 'Claude Code', codex: 'Codex CLI', 'gemini-cli': 'Gemini CLI', anthropic: 'Anthropic API', openai: 'OpenAI API', google: 'Google AI Studio' }
 const localSteps: Step[] = [
-  { t: '在佈告欄新建專案', d: '一樓交流區的佈告欄按「新建專案」，寫名稱和說明。會自動在你的 GitHub Project 建好分類和第一張卡，步驟和進度會同步回來。', btn: '打開佈告欄', fn: () => office.openBoard() },
+  { t: '在佈告欄新建專案', d: '一樓交流區的佈告欄按「新建專案」，寫名稱、說明、科室和 repo 名稱。會自動在你的 GitHub 建一個私人 repo（交給那個科室的科長），並在 GitHub Project 建好分類和第一張卡，步驟和進度會同步回來。', btn: '打開佈告欄', fn: () => office.openBoard() },
   { t: '照任務牆做事', d: '專案的步驟會依截止日排成 SS 到 C 掛在任務牆，越急賞金越多。做完按「完成」，GitHub 上的卡也會改成完成。', btn: '打開任務牆', fn: () => office.openWall() },
   { t: '讓科長看 PR', d: '每個科室樓層都有科長。點科長綁上這個科室的 repo，他每小時會用你的 AI 做 Code Review，沒問題才請你同意合併。' },
   { t: '局長室', d: '二樓局長室看各科長的狀況、設門禁密碼。閒置 15 分鐘會自動上鎖。', btn: '去局長室', fn: () => office.openMine() },

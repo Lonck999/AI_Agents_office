@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Item, ReqDoc, ReqItem } from './types'
-import { ANIMALS, BASE_DEPTS, DEPTC, HOUR, MAX_CUSTOM_DEPTS, activeItems, deptColor, deptList, deptNameError, deptOf, animalOf, byGrade, coinsOf, gradeOf, openReqItems, projectCoins, projectError, projectStatus, projectTasks, urgencyGrade, dueText, wallBuckets, archivedSteps, stepProgress, strHash, waitH, waitLabel } from './rules'
+import { ANIMALS, BASE_DEPTS, DEPTC, HOUR, MAX_CUSTOM_DEPTS, activeItems, deptColor, deptList, deptNameError, deptOf, animalOf, byGrade, coinsOf, gradeOf, openReqItems, projectCoins, projectError, projectStatus, projectTasks, repoNameError, suggestRepoName, urgencyGrade, dueText, wallBuckets, archivedSteps, stepProgress, strHash, waitH, waitLabel } from './rules'
 
 const NOW = new Date('2026-12-11T12:00:00+08:00').getTime()
 const item = (p: Partial<Item>): Item => ({ id: 'x', kind: 'chat', status: 'pending', updated: new Date(NOW).toISOString(), ...p })
@@ -180,5 +180,14 @@ describe('科室清單', () => {
     expect(b.late.map(t => t.s.title)).toEqual(['過期'])
     expect(b.done.map(t => t.s.title)).toEqual(['今天做完'])
     expect(archivedSteps(list, today).map(t => t.s.title)).toEqual(['昨天做完', '早就做完'])
+  })
+  it('repo 名稱', () => {
+    expect(repoNameError('petty-cash_v2.1')).toBe('')
+    expect(repoNameError('')).toMatch(/要有/)
+    expect(repoNameError('零用金')).toMatch(/英文/)
+    expect(repoNameError('..')).toMatch(/英文/)
+    expect(suggestRepoName('SmartIT 語音報表')).toBe('smartit')
+    expect(suggestRepoName('Bike Light v2')).toBe('bike-light-v2')
+    expect(suggestRepoName('零用金系統')).toBe('')
   })
 })

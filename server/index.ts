@@ -44,6 +44,18 @@ function trusted(req: IncomingMessage) {
 const clients = new Set<ServerResponse>()
 store.onChange((path, id) => { for (const c of clients) c.write(`data: ${JSON.stringify({ path, id })}\n\n`) })
 
+/** 專案建好的 repo 自動綁到它科室的科長（已經歸別的科室就不動） */
+function bindProjectRepos(list: Project[]) {
+  const doc = (store.get('data/users/' + USER_ID, 'chief') as { repos?: Record<string, string[]> }) || {}
+  const repos = { ...(doc.repos || {}) }
+  let changed = false
+  for (const p of list) {
+    if (!p.repo || !p.dept || Object.values(repos).some(l => l?.includes(p.repo!.full))) continue
+    repos[p.dept] = [...(repos[p.dept] || []), p.repo.full]; changed = true
+  }
+  if (changed) store.set('data/users/' + USER_ID, 'chief', { repos, updatedAt: new Date().toISOString() })
+}
+
 // ---------- GitHub 同步：同時只跑一個 ----------
 let syncing: Promise<unknown> | null = null
 async function syncGithub() {
@@ -56,8 +68,9 @@ async function syncGithub() {
     const list = await github.sync(gcfg, structuredClone(doc.list || []), s => log.push(s))
     // 同步期間使用者可能又改了（新建、結案）：以最新的為準，只換掉步驟和 GitHub 狀態
     const latest = ((store.get(...PROJECTS) as { list?: Project[] })?.list) || []
-    const merged = latest.map(p => { const s = list.find(x => x.id === p.id); return s ? { ...p, github: s.github, steps: s.steps } : p })
+    const merged = latest.map(p => { const s = list.find(x => x.id === p.id); return s ? { ...p, github: s.github, steps: s.steps, ...(s.repo && { repo: s.repo }) } : p })
     store.set(...PROJECTS, { list: merged, updatedAt: new Date().toISOString() })
+    bindProjectRepos(merged)
     return { ok: true, log }
   })().finally(() => { syncing = null })
   return syncing

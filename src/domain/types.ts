@@ -28,6 +28,11 @@ export interface Project {
   /** requested：在佈告欄按了「連上 GitHub」，等 Claude 同步時去 GitHub 建；linked：建好了 */
   github?: { state: 'requested' | 'linked'; url?: string; syncedAt?: string }
   steps?: Step[]
+  /** 本機版：專案屬於哪個科室（那個科室的科長管它的 PR） */
+  dept?: string
+  /** 本機版：要建的 repo 名稱（只有名稱，不含擁有者）；建好後記在 repo */
+  repoName?: string
+  repo?: { full: string; url: string }
 }
 export interface ProjectsDoc { list: Project[]; updatedAt?: string }
 

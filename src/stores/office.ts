@@ -3,7 +3,7 @@ import { computed, ref, shallowRef } from 'vue'
 import type { CollectionRef, Db, DocRef, Sample, User } from '../runtime/types'
 import type { ChiefReport, DoorState, Item, LockDoc, Member, Project, Msg, ReqDoc, ReqItem } from '../domain/types'
 import { runtimeMode } from '../runtime'
-import { EV, GIFTS, HANDS, HOUR, BASE_DEPTS, OTHER_DEPT, activeItems, coinsOf, dayKey, deptList as deptListOf, deptNameError, deptOf, projectCoins, projectError, urgencyGrade, gradeOf, newId, openReqItems, strHash } from '../domain/rules'
+import { EV, GIFTS, HANDS, HOUR, BASE_DEPTS, OTHER_DEPT, activeItems, coinsOf, dayKey, deptList as deptListOf, deptNameError, deptOf, projectCoins, projectError, repoNameError, urgencyGrade, gradeOf, newId, openReqItems, strHash } from '../domain/rules'
 import { ui } from '../bridge'
 
 // 專案開發局的所有資料：讀 claude.ai artifact 的 db，寫回也走這裡。畫面（Vue）和 3D（引擎）都只讀這個 store。
@@ -193,11 +193,14 @@ export const useOfficeStore = defineStore('office', () => {
     return ''
   }
   /** github：本機版連好 GitHub 時，新建就直接標成要建到 GitHub */
-  async function addProject(rawName: string, rawDesc: string, github = false) {
-    const name = rawName.trim(), desc = rawDesc.trim()
-    const err = projectError(name, desc, projects.value.map(p => p.name))
+  async function addProject(rawName: string, rawDesc: string, github = false, extra: { dept?: string; repoName?: string } = {}) {
+    const name = rawName.trim(), desc = rawDesc.trim(), repoName = extra.repoName?.trim()
+    const err = projectError(name, desc, projects.value.map(p => p.name)) || (github && extra.repoName != null ? repoNameError(repoName || '') : '')
     if (err) return err
-    return saveProjects([...projects.value, { id: newId(), name, desc, status: 'open', createdAt: new Date().toISOString(), ...(github && { github: { state: 'requested' as const } }) }])
+    return saveProjects([...projects.value, {
+      id: newId(), name, desc, status: 'open', createdAt: new Date().toISOString(),
+      ...(github && { github: { state: 'requested' as const } }), ...(extra.dept && { dept: extra.dept }), ...(github && repoName && { repoName }),
+    }])
   }
   const patchProject = (id: string, f: (p: Project) => Project) => saveProjects(projects.value.map(p => (p.id === id ? f(p) : p)))
   const closeProject = (id: string) => patchProject(id, p => ({ ...p, status: 'closed', closedAt: new Date().toISOString() }))

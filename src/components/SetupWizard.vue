@@ -107,11 +107,11 @@ onMounted(loadAi)
 
     <template v-else-if="step === 2">
       <h4 id="setupTitle">連接你自己的 GitHub</h4>
-      <p class="ro">用電腦上的 GitHub CLI（gh）登入，token 由 gh 自己保管。佈告欄新建專案時，會自動在你的 GitHub Project 加上分類、建第一張卡（草稿卡，不屬於任何 repo），步驟和進度也會同步回來。</p>
+      <p class="ro">用電腦上的 GitHub CLI（gh）登入，token 由 gh 自己保管。佈告欄新建專案時，會自動在你的 GitHub Project 加上分類、建一個私人 repo、在 Project 加上分類和第一張卡，步驟和進度也會同步回來。</p>
       <div v-if="!gh" class="ro">檢查中…</div>
       <div v-else-if="!gh.installed" class="ro">還沒安裝 gh：到 <a href="https://cli.github.com" target="_blank" rel="noopener">cli.github.com</a> 安裝後按「重新檢查」。</div>
       <div v-else-if="!gh.loggedIn" class="ro">gh 還沒登入：在終端機跑 <code>gh auth login</code>，登入後按「重新檢查」。</div>
-      <div v-else-if="!gh.scopesOk" class="ro">gh 的權限不夠（要 project）：在終端機跑 <code>gh auth refresh -s project</code>，再按「重新檢查」。</div>
+      <div v-else-if="!gh.scopesOk" class="ro">gh 的權限不夠（要 project 和 repo）：在終端機跑 <code>gh auth refresh -s project,repo</code>，再按「重新檢查」。</div>
       <template v-else-if="targets">
         <p class="ro ok">已登入：{{ gh.login }}</p>
         <h5>放專案的 GitHub Project</h5>

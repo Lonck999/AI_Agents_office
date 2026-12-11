@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
-import { fmt, projectStatus, stepProgress } from '../../domain/rules'
+import { computed, onMounted, ref, watch } from 'vue'
+import { OTHER_DEPT, fmt, projectStatus, repoNameError, stepProgress, suggestRepoName } from '../../domain/rules'
 import type { Project, StepStatus } from '../../domain/types'
 import { useOffice } from '../../composables/useOffice'
 import { useOfficeStore } from '../../stores/office'
@@ -23,17 +23,23 @@ const expanded = ref<string | null>(null)
 const adding = ref(false)
 const name = ref('')
 const desc = ref('')
+// 本機版連好 GitHub：新建專案會建一個私人 repo，並交給所屬科室的科長
+const dept = ref(store.deptList.find(d => d !== OTHER_DEPT) || OTHER_DEPT)
+const repoName = ref('')
+let repoTouched = false
+watch(name, n => { if (!repoTouched) repoName.value = suggestRepoName(n) })
+const repoErr = computed(() => (githubReady.value && repoName.value ? repoNameError(repoName.value) : ''))
 const err = ref('')
 const busy = ref(false)
 async function add() {
   if (!store.isUnlocked) return office.openGate()
   busy.value = true
-  err.value = await store.addProject(name.value, desc.value, githubReady.value)
+  err.value = await store.addProject(name.value, desc.value, githubReady.value, githubReady.value ? { dept: dept.value, repoName: repoName.value } : {})
   busy.value = false
   if (err.value) return
   office.toast(githubReady.value ? `「${name.value.trim()}」貼上佈告欄，正在建到 GitHub…` : `「${name.value.trim()}」貼上佈告欄了`)
   if (githubReady.value) syncNow(true)
-  name.value = ''; desc.value = ''; adding.value = false
+  name.value = ''; desc.value = ''; repoName.value = ''; repoTouched = false; adding.value = false
 }
 
 const armed = ref('') // 結案要按兩次
@@ -99,10 +105,12 @@ function span(p: Project) {
           <p v-else class="ro">還沒有步驟。連上 GitHub 之後，在 GitHub 專案裡加的步驟會同步到這裡。</p>
           <div class="row">
             <a v-if="p.github?.state === 'linked' && p.github.url" class="btn" :href="p.github.url" target="_blank" rel="noopener">在 GitHub 打開</a>
+            <a v-if="p.repo" class="btn" :href="p.repo.url" target="_blank" rel="noopener">repo</a>
             <span v-else-if="p.github?.state === 'requested'" class="ro pending">{{ githubReady ? (syncState.busy ? '正在建到 GitHub…' : '等下次同步建到 GitHub') : '等 Claude 同步時建到 GitHub' }}</span>
             <button v-else class="btn" type="button" @click="github(p)">連上 GitHub</button>
             <button class="btn danger" :class="{ armed: armed === p.id }" type="button" @click="close(p)">{{ armed === p.id ? '確定結案' : '結案' }}</button>
           </div>
+          <p v-if="p.dept || p.repo || p.repoName" class="ro">{{ p.dept ? p.dept + '科' : '' }}<template v-if="p.repo">・repo {{ p.repo.full }}</template><template v-else-if="p.repoName">・repo {{ p.repoName }}（等建立）</template></p>
           <p v-if="p.github?.syncedAt" class="ro">上次同步 {{ fmt(p.github.syncedAt) }}</p>
         </div>
       </li>
@@ -112,9 +120,18 @@ function span(p: Project) {
     <form v-if="adding" class="newproj" @submit.prevent="add">
       <input v-model="name" maxlength="30" placeholder="專案名稱，例如：零用金系統" aria-label="專案名稱" required>
       <textarea v-model="desc" maxlength="300" rows="3" placeholder="專案說明：要做什麼、做到什麼程度算完成" aria-label="專案說明" required />
+      <template v-if="githubReady">
+        <label class="field">科室（這個科室的科長管它的 PR）
+          <select v-model="dept" aria-label="科室"><option v-for="d in store.deptList" :key="d" :value="d">{{ d }}</option></select>
+        </label>
+        <label class="field">GitHub repo 名稱（會建成私人 repo；同名的已經有就直接用）
+          <input v-model="repoName" maxlength="100" placeholder="英文，例如 petty-cash" aria-label="repo 名稱" spellcheck="false" @input="repoTouched = true">
+        </label>
+        <p v-if="repoErr" class="ro err">{{ repoErr }}</p>
+      </template>
       <div class="row">
         <button class="btn" type="button" @click="adding = false; err = ''">取消</button>
-        <button class="btn primary" type="submit" :disabled="busy || !name.trim() || !desc.trim()">貼上佈告欄</button>
+        <button class="btn primary" type="submit" :disabled="busy || !name.trim() || !desc.trim() || (githubReady && (!repoName.trim() || !!repoErr))">貼上佈告欄</button>
       </div>
     </form>
     <button v-else class="btn primary block" type="button" @click="adding = true">＋ 新建專案</button>

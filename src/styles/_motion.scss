@@ -1,0 +1,9 @@
+// 彈出視窗的動畫
+/* 彈出視窗：從下方滑上來 */
+.slide-up-enter-active{transition:transform .32s cubic-bezier(.2,.9,.3,1)}
+.slide-up-leave-active{transition:transform .2s ease-in}
+.slide-up-enter-from,.slide-up-leave-to{transform:translateY(100%)}
+.fade-enter-active{transition:opacity .25s ease}
+.fade-leave-active{transition:opacity .2s ease}
+.fade-enter-from,.fade-leave-to{opacity:0}
+@media (prefers-reduced-motion: reduce){.slide-up-enter-active,.slide-up-leave-active,.fade-enter-active,.fade-leave-active{transition:none}}

@@ -37,6 +37,15 @@ export function projectError(name: string, desc: string, names: string[]) {
   if (desc.length > 300) return '專案說明最多 300 個字。'
   return ''
 }
+/** GitHub repo 名稱：英數、- _ .，最多 100 字 */
+export function repoNameError(name: string) {
+  if (!name) return '要有 repo 名稱（英文）。'
+  if (name.length > 100) return 'repo 名稱最多 100 個字。'
+  if (!/^[A-Za-z0-9._-]+$/.test(name) || /^\.+$/.test(name)) return 'repo 名稱只能用英文字母、數字和 - _ . 這幾個符號。'
+  return ''
+}
+/** 從專案名稱猜一個 repo 名稱：取英數字，空白換成 -；全中文就留空讓使用者自己取 */
+export const suggestRepoName = (name: string) => name.normalize('NFKC').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60)
 /** 步驟進度：完成幾個 / 總共幾個（已暫停的不算在分母） */
 export function stepProgress(steps: { status: string }[] = []) {
   const all = steps.filter(s => s.status !== '已暫停')

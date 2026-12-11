@@ -15,7 +15,7 @@
 | API key | Anthropic / OpenAI / Google AI Studio 任一把 key（按用量計費） |
 
 ```bash
-gh auth login                       # 還沒登入的話；權限要有 project（不夠就 gh auth refresh -s project）
+gh auth login                       # 還沒登入的話；權限要有 project、repo（不夠就 gh auth refresh -s project,repo）
 npm install
 npm run dev                         # 開 http://localhost:5173
 ```
@@ -25,7 +25,7 @@ npm run dev                         # 開 http://localhost:5173
 1. **連接 AI**：自動偵測 Claude Code／Codex／Gemini CLI 有沒有裝、有沒有登入，也可以貼 API key；按「測試並使用」有回應就連上了。
 2. **連接 GitHub**：用 gh 的登入。可以建一個新的 GitHub Project（Status、專案、Start date、Target date 欄位會自動設好），或選現有的（缺欄位會自動補上，只加不改）。
 
-之後在 1F 佈告欄「新建專案」，就會自動在你的 GitHub Project 加上分類、建第一張「專案規劃」草稿卡（不屬於任何 repo）；
+之後在 1F 佈告欄「新建專案」（填名稱、說明、科室、repo 名稱），就會自動建一個私人 repo 並綁給那個科室的科長，再在你的 GitHub Project 加上分類、建第一張「專案規劃」草稿卡；
 打開佈告欄或任務牆會自動把步驟和進度同步回來。設定之後可以在 1F 服務台或「局長室」重新打開。
 
 ### 科長（Code Review＋合併 PR）

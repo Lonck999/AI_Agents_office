@@ -31,7 +31,7 @@ export async function status() {
   const m = text.match(/Token scopes:\s*(.*)/)
   const scopes = m ? m[1].replace(/'/g, '').split(/,\s*/) : []
   // 細緻權限 token 沒有 scopes 這行，就當作夠，真的不夠時操作會報錯
-  const scopesOk = !m || scopes.includes('project') // 只要能改 Project；步驟是草稿卡，不用 repo 權限
+  const scopesOk = !m || (scopes.includes('project') && scopes.includes('repo')) // 改 Project；建專案的 repo、科長看 PR 要 repo
   return { installed: true, version: v, loggedIn: true, login, scopesOk, scopes }
 }
 
@@ -111,7 +111,18 @@ export async function fixFields(owner: string, number: number, fieldName = '專�
 const filterUrl = (cfg: GithubConfig, name: string) => `${cfg.projectUrl}?filterQuery=${encodeURIComponent(`${cfg.field}:"${name}"`)}`
 
 /** 在 GitHub 建一個專案：「專案」欄位加選項，在 Project 上建第一張「專案規劃」草稿卡（不需要 repo） */
-export async function createOnGithub(cfg: GithubConfig, p: Pick<Project, 'name' | 'desc'>) {
+/** 建專案的 repo（私人、有 README）；已經有同名的就直接用 */
+export async function ensureRepo(owner: string, name: string, desc: string) {
+  const full = `${owner}/${name}`
+  const v = await run('gh', ['repo', 'view', full, '--json', 'url', '--jq', '.url'], { timeout: 30000 })
+  if (v.ok && v.out.trim()) return { full, url: v.out.trim(), existed: true }
+  await gh(['repo', 'create', full, '--private', '--add-readme', '--description', desc.slice(0, 300)])
+  return { full, url: `https://github.com/${full}`, existed: false }
+}
+
+export async function createOnGithub(cfg: GithubConfig, p: Pick<Project, 'name' | 'desc' | 'repoName'>) {
+  // 0. 專案的 repo（要先建，第一張卡的內文才能附上網址）
+  const repo = p.repoName ? await ensureRepo(cfg.owner, p.repoName, p.desc) : undefined
   const P = await loadProject(cfg.owner, cfg.projectNumber)
   const fld = P.fields.find(f => f.name === cfg.field && f.options) || fail(`GitHub 專案裡沒有「${cfg.field}」欄位，請到設定重新檢查。`)
   const st = P.fields.find(f => f.name === 'Status')
@@ -128,12 +139,12 @@ export async function createOnGithub(cfg: GithubConfig, p: Pick<Project, 'name' 
   }
   // 2. 第一張卡：「專案名稱 - 專案規劃」草稿卡，內文是專案說明，分到這個專案、狀態未進行
   const d = await gql(`mutation($p:ID!,$t:String!,$b:String!){ addProjectV2DraftIssue(input:{projectId:$p,title:$t,body:$b}){ projectItem{ id } } }`,
-    { p: P.id, t: `${p.name} - 專案規劃`, b: p.desc })
+    { p: P.id, t: `${p.name} - 專案規劃`, b: p.desc + (repo ? `\n\nrepo：${repo.url}` : '') })
   const itemId: string = d.addProjectV2DraftIssue.projectItem.id
   await gh(['project', 'item-edit', '--project-id', P.id, '--id', itemId, '--field-id', fld.id, '--single-select-option-id', opt!.id])
   const todo = st?.options?.find(o => o.name === cfg.status.todo)
   if (st && todo) await gh(['project', 'item-edit', '--project-id', P.id, '--id', itemId, '--field-id', st.id, '--single-select-option-id', todo.id])
-  return { state: 'linked' as const, url: filterUrl(cfg, p.name) }
+  return { github: { state: 'linked' as const, url: filterUrl(cfg, p.name) }, ...(repo && { repo: { full: repo.full, url: repo.url } }) }
 }
 
 interface Item { id: string; title: string; url?: string; v: Record<string, string> }
@@ -176,8 +187,10 @@ export async function sync(cfg: GithubConfig, list: Project[], log: (s: string) 
   for (const p of list) {
     if (p.github?.state !== 'requested') continue
     if (!write) { log(`要在 GitHub 建：${p.name}`); continue }
-    p.github = await createOnGithub(cfg, p)
-    log(`建好「${p.name}」`)
+    const r = await createOnGithub(cfg, p)
+    p.github = r.github
+    if (r.repo) p.repo = r.repo
+    log(`建好「${p.name}」` + (r.repo ? `，repo ${r.repo.full}` : ''))
   }
   const P = await loadProject(cfg.owner, cfg.projectNumber)
   const st = P.fields.find(f => f.name === 'Status')
