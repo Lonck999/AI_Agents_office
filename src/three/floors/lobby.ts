@@ -2,6 +2,8 @@
 import * as THREE from 'three'
 import { HOUR, byGrade, projectTasks, gradeOf, openReqItems } from '../../domain/rules'
 import type { Msg } from '../../domain/types'
+import { sorterAlert } from '../../domain/flow'
+import { SORTER } from '../team'
 import type { Build } from '../build'
 import { C, CLEAR, ball, cyl, emi, mat, put, rbox, setSeed } from '../kit'
 import { isLocal, openSetup, setup } from '../../composables/useLocal'
@@ -93,6 +95,12 @@ function teaRoom(b: Build, g: THREE.Group) {
     put(g, ball(.05, mat(0xd9443a, .4)), bbx + .1, 2.95 - r * .68, bbz - 1.1 + c * 1.1)
   })
   b.signAt(g, bbx + .3, 3.5, bbz, { f: 1, act: () => { nav.go('tea'); nav.openBoard() }, text: '佈告欄', sub: '專案・進度・報告', cls: 'wall' })
+  if (isLocal.value) { // 分類（企鵝）：站在佈告欄旁，有新專案要分類時頭上冒 ❗
+    const pg = makeBunny('chat', 0, { animal: 'penguin' }); pg.position.set(SORTER[0], 0, SORTER[1]); pg.rotation.y = Math.PI / 2; g.add(pg)
+    const act = () => nav.openSort()
+    b.deco(pg, 'bob', 1, .5, act)
+    b.roles.push({ key: 'r:sorter', o: pg, f: 1, text: '分類', icon: sorterAlert(S.flows) ? '❗' : '', aria: sorterAlert(S.flows) ? '分類：有新專案要分類' : '分類', act, tag: {} })
+  }
   sofa(g, -2.6, -1, 3.2, Math.PI / 2); plant(g, 11, -1, 1.1); plant(g, -3, -10.4, 1)
   b.signAt(g, 4, 3.9, -11.5, { f: 1, go: 'tea', text: '交流區', sub: '留言給大家', tea: true, cls: 'ceo' })
 }

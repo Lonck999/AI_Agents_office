@@ -1,0 +1,283 @@
+// 工作流程引擎（第 1 階段）：分類 → PM 問需求 → SA 規劃 → 局長同意架構
+//   每一步都用局長連的 AI 想；要問局長的事變成交流區的卡片，局長回覆後再往下走。
+//   畫面上的走路、💬 由 beats 驅動（後端只記「誰在什麼時候去找誰」）。
+import type { Config } from './config.ts'
+import { sample } from './ai.ts'
+import { hasTeam } from '../src/domain/flow.ts'
+import type { Beat, Flow, FlowCard, FlowRole, FlowsDoc, Project } from '../src/domain/types.ts'
+
+export interface FlowDeps {
+  getFlows(): FlowsDoc | undefined
+  setFlows(doc: FlowsDoc): void
+  getProjects(): Project[]
+  setProjects(list: Project[]): void
+  depts(): string[]
+  config(): Config
+  syncGithub(): Promise<unknown>
+}
+
+const now = () => new Date().toISOString()
+const rid = () => Math.random().toString(36).slice(2, 10)
+function fail(msg: string): never { throw new Error(msg) }
+const MAX_ROUNDS = 4 // 同一件事最多來回幾輪，避免 AI 一直問
+
+/** 叫 AI 回 JSON（會多包文字或 ``` 也沒關係） */
+async function askJSON<T>(cfg: Config, prompt: string): Promise<T> {
+  const text = await sample(cfg, prompt + '\n\n只回一個 JSON，不要加任何其他文字或 ```。', undefined, { timeout: 600000, maxTokens: 4096 })
+  const s = text.indexOf('{'), e = text.lastIndexOf('}')
+  if (s < 0 || e <= s) fail('AI 的回覆不是約定的格式')
+  try { return JSON.parse(text.slice(s, e + 1)) } catch { return fail('AI 的回覆不是約定的格式') }
+}
+const strs = (v: unknown, max = 3) => (Array.isArray(v) ? v.filter(x => typeof x === 'string' && x.trim()).map(x => x.trim()).slice(0, max) : [])
+const qaText = (qa: { q: string; a: string }[]) => qa.map((x, i) => `${i + 1}. 問：${x.q}\n   答：${x.a}`).join('\n') || '（還沒有）'
+
+export function createFlows(d: FlowDeps) {
+  const all = () => d.getFlows()?.list || []
+  const get = (id: string) => all().find(f => f.id === id)
+  function save(f: Flow) {
+    const list = all().filter(x => x.id !== f.id)
+    d.setFlows({ list: [...list, { ...f, beats: f.beats.slice(-30), updatedAt: now() }], updatedAt: now() })
+  }
+  const project = (f: Flow) => d.getProjects().find(p => p.id === f.id)
+
+  // 同一個專案的步驟一個接一個跑
+  const chains = new Map<string, Promise<unknown>>()
+  function queue(id: string, label: string, fn: (f: Flow) => Promise<void>) {
+    const run = async () => {
+      const f0 = get(id); if (!f0) return
+      save({ ...f0, busy: label, error: undefined })
+      try { await fn(get(id)!) } catch (e) { const f = get(id); if (f) save({ ...f, error: (e as Error).message }) }
+      finally { const f = get(id); if (f) save({ ...f, busy: undefined }) }
+    }
+    const p = (chains.get(id) || Promise.resolve()).then(run, run)
+    chains.set(id, p)
+    return p
+  }
+  function beat(f: Flow, b: Omit<Beat, 'id' | 'at' | 'dept'>, delayMs = 0) {
+    f.beats.push({ id: rid(), at: new Date(Date.now() + delayMs).toISOString(), dept: f.dept || '', ...b })
+  }
+  function cards(f: Flow, from: FlowRole, texts: string[], kind: FlowCard['kind'] = 'question') {
+    const round = rid()
+    for (const text of texts) f.cards.push({ id: rid(), flowId: f.id, dept: f.dept || '', from, kind, text, status: 'open', at: now(), round })
+  }
+
+  // ---------- 分類 ----------
+  /** 新建的專案（還沒分科室、還沒上 GitHub）開一個流程，企鵝頭上冒 ❗ */
+  function startNew() {
+    const have = new Set(all().map(f => f.id))
+    for (const p of d.getProjects()) {
+      if (p.status !== 'open' || p.dept || p.github || have.has(p.id)) continue
+      const f: Flow = { id: p.id, project: p.name, stage: 'sort', sort: { msgs: [] }, pm: { qa: [] }, sa: { qa: [], feedback: [], rev: 0 }, cards: [], beats: [], updatedAt: now() }
+      save(f)
+      void queue(f.id, '分類角色在想問題…', sortStep)
+    }
+  }
+
+  async function sortStep(f: Flow) {
+    const p = project(f) || fail('找不到這個專案')
+    const depts = d.depts()
+    const asked = f.sort.msgs.filter(m => m.who === 'ai').length
+    const r = await askJSON<{ done?: boolean; question?: string; dept?: string; isNew?: boolean; reason?: string; repoName?: string }>(d.config(),
+`你是「專案開發局」1F 佈告欄旁的分類員。局長剛公布一個新專案，你要決定它歸哪個科室。
+
+現有科室：${depts.join('、')}
+（工作＝正職工作的系統和任務；副業＝自己接案或想賺錢的產品；家庭；學習；財務；知識；其他＝都不像的時候）
+
+專案名稱：${p.name}
+專案說明：${p.desc}
+
+到目前為止的問答：
+${f.sort.msgs.map(m => (m.who === 'ai' ? '你：' : '局長：') + m.text).join('\n') || '（還沒問）'}
+
+規則：
+- 資訊不夠判斷就問局長一題（一次一題，簡短口語，用台灣繁體中文）。你已經問了 ${asked} 題，最多問 ${MAX_ROUNDS} 題，夠了就直接決定。
+- 現有科室都不適合時，可以提議一個新科室（2 到 4 個字），isNew 設 true。
+- 決定時順便取一個 GitHub repo 名稱：英文小寫、單字用 - 連接、20 字以內。
+
+還要問：{"done": false, "question": "問題"}
+決定了：{"done": true, "dept": "科室名稱", "isNew": false, "reason": "一句話說明為什麼", "repoName": "repo-name"}`)
+    const g = get(f.id)!
+    if (r.done && r.dept) {
+      const repoName = String(r.repoName || '').toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'project-' + f.id.slice(0, 6)
+      save({ ...g, stage: 'repo', sort: { ...g.sort, proposal: { dept: String(r.dept).trim().slice(0, 8), isNew: !!r.isNew && !depts.includes(String(r.dept).trim()), reason: String(r.reason || ''), repoName } } })
+    } else save({ ...g, sort: { ...g.sort, msgs: [...g.sort.msgs, { who: 'ai', text: String(r.question || '這個專案主要是為了什麼？') }] } })
+  }
+
+  function sortAnswer(id: string, text: string) {
+    const f = get(id) || fail('找不到這個流程')
+    if (f.stage !== 'sort') fail('現在不是分類的時候')
+    if (!text.trim()) fail('要寫回答')
+    save({ ...f, sort: { ...f.sort, seen: true, msgs: [...f.sort.msgs, { who: 'me', text: text.trim().slice(0, 1000) }] } })
+    void queue(id, '分類角色在想…', sortStep)
+  }
+  function seen(id: string) { const f = get(id); if (f && !f.sort.seen) save({ ...f, sort: { ...f.sort, seen: true } }) }
+
+  /** 局長確認科室和 repo 名稱：建 repo、#24 卡片，綁給科長；有團隊的科室就交給 PM */
+  function confirm(id: string, dept: string, repoName: string) {
+    const f = get(id) || fail('找不到這個流程')
+    if (f.stage !== 'repo' && !(f.stage === 'creating' && f.error)) fail('現在不是確認的時候')
+    if (!d.depts().includes(dept)) fail(`沒有「${dept}」這個科室`)
+    if (!/^[A-Za-z0-9._-]{1,100}$/.test(repoName)) fail('repo 名稱只能用英文字母、數字和 - _ .')
+    save({ ...f, stage: 'creating', dept })
+    d.setProjects(d.getProjects().map(p => p.id === id ? { ...p, dept, repoName, github: p.github?.state === 'linked' ? p.github : { state: 'requested' } } : p))
+    return queue(id, '建 repo 和 GitHub 卡片中…', async () => {
+      await d.syncGithub()
+      const p = project(get(id)!)
+      if (p?.github?.state !== 'linked') fail('GitHub 沒建成功，按「再試一次」')
+      const g = get(id)!
+      if (!hasTeam(dept)) { save({ ...g, stage: 'no-team' }); return }
+      save({ ...g, stage: 'pm-ask' })
+      await pmStep(get(id)!)
+    })
+  }
+
+  // ---------- PM：問需求 ----------
+  async function pmStep(f: Flow) {
+    const p = project(f) || fail('找不到這個專案')
+    const rounds = new Set(f.cards.filter(c => c.from === 'pm' && !c.text.startsWith('SA 想知道')).map(c => c.round)).size
+    const r = await askJSON<{ done?: boolean; questions?: unknown; requirements?: string }>(d.config(),
+`你是「${f.dept}科」的 PM。局長要做一個新專案，你要把需求問清楚，之後交給 SA 規劃架構。
+
+專案名稱：${p.name}
+專案說明：${p.desc}
+
+已經問到的：
+${qaText(f.pm.qa)}
+
+規則：
+- 先檢查已經問到的答案清不清楚；不清楚的要追問。
+- 還缺重要資訊就再問（一次最多 3 題，簡短口語，台灣繁體中文）：使用者是誰、要解決什麼問題、核心功能、資料、平台、時程、限制。
+- 已經問了 ${rounds} 輪，最多 ${MAX_ROUNDS} 輪；夠寫需求就不要再問。
+- 都清楚了就寫一份需求文件給 SA（markdown，條列：目標、使用者、功能清單、非功能需求、限制、未決事項）。
+
+還要問：{"done": false, "questions": ["問題1", "問題2"]}
+問清楚了：{"done": true, "requirements": "需求文件 markdown"}`)
+    const g = get(f.id)!
+    const qs = strs(r.questions)
+    if (!r.done && qs.length) {
+      cards(g, 'pm', qs); beat(g, { actor: 'pm', kind: 'lounge' })
+      save({ ...g, stage: 'pm-ask' }); return
+    }
+    save({ ...g, pm: { ...g.pm, requirements: String(r.requirements || '').trim() || '（PM 沒有寫出需求文件）' }, stage: 'sa-plan' })
+    const h = get(f.id)!; beat(h, { actor: 'pm', kind: 'visit', target: 'sa' }); save(h) // 走去交接給 SA
+    await saStep(get(f.id)!)
+  }
+
+  // ---------- SA：規劃架構 ----------
+  async function saStep(f: Flow) {
+    const p = project(f) || fail('找不到這個專案')
+    const asked = new Set(f.cards.filter(c => c.text.startsWith('SA 想知道')).map(c => c.round)).size
+    const prev = f.sa.plan ? `\n上一版架構（局長有意見要修改）：\n技術棧：${f.sa.plan.stack}\n摘要：${f.sa.plan.summary}\n架構圖：\n${f.sa.plan.arch}\n流程圖：\n${f.sa.plan.flow}\n` : ''
+    const r = await askJSON<{ questions?: unknown; stack?: string; summary?: string; arch?: string; flow?: string }>(d.config(),
+`你是「${f.dept}科」的 SA（系統分析師），要依照 PM 的需求文件規劃專案架構、選技術棧。之後會分給前端、後端、資料庫三個工程師實作。
+
+專案名稱：${p.name}
+PM 的需求文件：
+${f.pm.requirements || '（沒有）'}
+
+你之前問過、局長的回答：
+${qaText(f.sa.qa)}
+
+局長對架構的意見：
+${f.sa.feedback.map((x, i) => `${i + 1}. ${x}`).join('\n') || '（沒有）'}
+${prev}
+規則：
+- 有不清楚、會影響架構的地方，就列出要問局長的問題（最多 3 題，簡短，台灣繁體中文），PM 會幫你去問。已經問了 ${asked} 輪，最多 ${MAX_ROUNDS} 輪。
+- 清楚了就交出架構：
+  - stack：技術棧（前端、後端、資料庫、部署，各一行）
+  - summary：給局長看的架構說明（markdown 條列，300 字內）
+  - arch：系統架構圖，Mermaid 的 flowchart 語法（第一行 flowchart LR 或 TD），節點文字用雙引號包起來
+  - flow：主要使用流程圖，Mermaid 的 sequenceDiagram 或 flowchart 語法
+- 局長有意見時，一定要照意見修改。
+
+有疑問：{"questions": ["問題1"]}
+規劃好了：{"stack": "...", "summary": "...", "arch": "flowchart LR\\n ...", "flow": "sequenceDiagram\\n ..."}`)
+    const g = get(f.id)!
+    const qs = strs(r.questions)
+    if (qs.length && !r.arch) {
+      // SA 頭上 ❓ 走去問 PM（💬），PM 再下樓到交流區問局長
+      beat(g, { actor: 'sa', kind: 'visit', target: 'pm', ask: true })
+      beat(g, { actor: 'pm', kind: 'lounge' }, 14e3)
+      cards(g, 'pm', qs.map(q => `SA 想知道：${q}`))
+      save({ ...g, stage: 'sa-ask' }); return
+    }
+    if (!r.arch || !r.stack) fail('SA 沒有交出架構')
+    const plan = { stack: String(r.stack), summary: String(r.summary || ''), arch: String(r.arch), flow: String(r.flow || '') }
+    beat(g, { actor: 'sa', kind: 'lounge' })
+    cards(g, 'sa', [`「${f.project}」的架構${g.sa.rev ? '改好了' : '好了'}，技術棧：${plan.stack.replace(/\n+/g, '；')}。請到 2F 會議室看架構圖和流程圖，沒問題按「同意」，要改就回覆意見。`], 'approval')
+    save({ ...g, stage: 'review', sa: { ...g.sa, plan, rev: g.sa.rev + 1 } })
+  }
+
+  // PM 拿到局長對 SA 問題的回答：清楚就帶回去給 SA，不清楚就再問
+  async function pmRelay(f: Flow, round: string) {
+    const answered = f.cards.filter(c => c.round === round)
+    const r = await askJSON<{ clear?: boolean; questions?: unknown }>(d.config(),
+`你是「${f.dept}科」的 PM。SA 規劃架構時有疑問，你去問了局長，下面是局長的回答。判斷回答夠不夠清楚、SA 能不能照著做。
+
+${answered.map((c, i) => `${i + 1}. ${c.text}\n   局長：${c.answer}`).join('\n')}
+
+清楚：{"clear": true}
+不清楚，要再問局長（最多 3 題，簡短，台灣繁體中文）：{"clear": false, "questions": ["追問1"]}`)
+    const g = get(f.id)!
+    const qs = strs(r.questions)
+    const qa = answered.map(c => ({ q: c.text.replace(/^SA 想知道：/, ''), a: c.answer || '' }))
+    if (!r.clear && qs.length) {
+      g.sa.qa.push(...qa)
+      cards(g, 'pm', qs.map(q => `SA 想知道：${q}`)); beat(g, { actor: 'pm', kind: 'lounge' })
+      save(g); return
+    }
+    g.sa.qa.push(...qa)
+    beat(g, { actor: 'pm', kind: 'visit', target: 'sa' }) // 帶回去給 SA
+    save({ ...g, stage: 'sa-plan' })
+    await saStep(get(f.id)!)
+  }
+
+  // ---------- 局長在交流區回覆 ----------
+  function reply(cardId: string, text: string) {
+    const f = all().find(x => x.cards.some(c => c.id === cardId)) || fail('找不到這張卡片')
+    const c = f.cards.find(x => x.id === cardId)!
+    if (c.status !== 'open') fail('這張卡片已經回過了')
+    if (!text.trim()) fail('要寫回覆')
+    c.status = 'answered'; c.answer = text.trim().slice(0, 2000); c.answeredAt = now()
+    if (c.kind === 'approval') { // 對架構有意見：SA 照意見改
+      f.sa.feedback.push(c.answer)
+      save({ ...f, stage: 'sa-plan' })
+      return queue(f.id, 'SA 照你的意見修改架構中…', saStep)
+    }
+    save(f)
+    if (f.cards.some(x => x.round === c.round && x.status === 'open')) return // 同一輪還有沒回的
+    if (f.stage === 'pm-ask') {
+      const g = get(f.id)!
+      g.pm.qa.push(...g.cards.filter(x => x.round === c.round).map(x => ({ q: x.text, a: x.answer || '' })))
+      save(g)
+      return queue(f.id, 'PM 在整理你的回答…', pmStep)
+    }
+    if (f.stage === 'sa-ask') return queue(f.id, 'PM 在看你的回答清不清楚…', g => pmRelay(g, c.round))
+  }
+
+  function approve(cardId: string) {
+    const f = all().find(x => x.cards.some(c => c.id === cardId)) || fail('找不到這張卡片')
+    const c = f.cards.find(x => x.id === cardId)!
+    if (c.kind !== 'approval' || c.status !== 'open') fail('這張卡片不能同意')
+    c.status = 'approved'; c.answeredAt = now()
+    save({ ...f, stage: 'approved' })
+  }
+
+  /** 出錯時重跑目前這一步 */
+  function retry(id: string) {
+    const f = get(id) || fail('找不到這個流程')
+    const step: Record<string, [string, (f: Flow) => Promise<void>]> = {
+      sort: ['分類角色在想…', sortStep], 'pm-ask': ['PM 在想…', pmStep], 'sa-plan': ['SA 規劃中…', saStep],
+    }
+    if (f.stage === 'creating' && f.dept) return confirm(id, f.dept, project(f)?.repoName || f.sort.proposal?.repoName || '')
+    const s = step[f.stage] || fail('這一步不用重試')
+    return queue(id, s[0], s[1])
+  }
+
+  /** 後端重開：上次做到一半的步驟不會自己接著跑，標成出錯讓局長按「再試一次」 */
+  function recover() {
+    for (const f of all()) if (f.busy) save({ ...f, busy: undefined, error: '上次做到一半中斷了（後端重開過）' })
+  }
+
+  return { recover, startNew, sortAnswer, seen, confirm, reply, approve, retry }
+}

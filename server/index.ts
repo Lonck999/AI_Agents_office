@@ -9,6 +9,9 @@ import { createConfig, KEY_PROVIDERS, publicConfig, type KeyProvider, type Provi
 import * as ai from './ai.ts'
 import * as github from './github.ts'
 import { createChief } from './chief.ts'
+import { createFlows } from './flow.ts'
+import { deptList } from '../src/domain/rules.ts'
+import type { FlowsDoc } from '../src/domain/types.ts'
 import type { Project } from '../src/domain/types.ts'
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
@@ -151,6 +154,14 @@ const routes: Record<string, Handler> = {
     return { repos: await github.repos(s.login) }
   },
   // ---------- 科長 ----------
+  // ---------- 工作流程（分類 → PM → SA） ----------
+  'POST /api/flow/start': async () => { flows.startNew(); return { ok: true } },
+  'POST /api/flow/seen': async req => { const { id } = await body(req); flows.seen(String(id)); return { ok: true } },
+  'POST /api/flow/sort': async req => { const { id, text } = await body(req); flows.sortAnswer(String(id), String(text || '')); return { ok: true } },
+  'POST /api/flow/confirm': async req => { const { id, dept, repoName } = await body(req); void flows.confirm(String(id), String(dept), String(repoName)); return { ok: true } },
+  'POST /api/flow/reply': async req => { const { cardId, text } = await body(req); void flows.reply(String(cardId), String(text || '')); return { ok: true } },
+  'POST /api/flow/approve': async req => { const { cardId } = await body(req); flows.approve(String(cardId)); return { ok: true } },
+  'POST /api/flow/retry': async req => { const { id } = await body(req); void flows.retry(String(id)); return { ok: true } },
   'POST /api/chief/check': async () => { void chief.check(); return { ok: true } }, // 在背景跑，進度看 chiefReports 文件
   'POST /api/chief/approve': async req => { const { id, sha } = await body(req); return chief.approve(String(id), String(sha)) },
 }
@@ -166,6 +177,17 @@ const chief = createChief({
   config: () => config.get(),
   syncGithub,
   login: async () => (myLogin ||= (await github.status()).login),
+})
+
+// ---------- 工作流程 ----------
+const flows = createFlows({
+  getFlows: () => store.get(PRIV, 'flows') as FlowsDoc | undefined,
+  setFlows: doc => store.set(PRIV, 'flows', doc),
+  getProjects: () => ((store.get(...PROJECTS) as { list?: Project[] })?.list) || [],
+  setProjects: list => store.set(...PROJECTS, { list, updatedAt: new Date().toISOString() }),
+  depts: () => { const f = (store.get(PRIV, 'floors') as { depts?: string[]; hidden?: string[] }) || {}; return deptList(f.depts || [], f.hidden || []) },
+  config: () => config.get(),
+  syncGithub,
 })
 
 // ---------- 正式版：把 dist/ 當網站 ----------
@@ -194,4 +216,4 @@ const server = createServer(async (req, res) => {
   if (!h) return send(res, 404, { error: '沒有這個 API' })
   try { send(res, 200, await h(req, res)) } catch (e) { send(res, 400, { error: msg(e) }) }
 })
-server.listen(PORT, '127.0.0.1', () => { console.log(`[office] 後端在 http://127.0.0.1:${PORT}（資料：${DATA}）`); chief.start() })
+server.listen(PORT, '127.0.0.1', () => { console.log(`[office] 後端在 http://127.0.0.1:${PORT}（資料：${DATA}）`); chief.start(); flows.recover(); flows.startNew() })

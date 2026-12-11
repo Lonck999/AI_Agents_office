@@ -1,7 +1,7 @@
 import { acceptHMRUpdate, defineStore } from 'pinia'
 import { computed, ref, shallowRef } from 'vue'
 import type { CollectionRef, Db, DocRef, Sample, User } from '../runtime/types'
-import type { ChiefReport, DoorState, Item, LockDoc, Member, Project, Msg, ReqDoc, ReqItem } from '../domain/types'
+import type { ChiefReport, DoorState, Flow, Item, LockDoc, Member, Project, Msg, ReqDoc, ReqItem } from '../domain/types'
 import { runtimeMode } from '../runtime'
 import { EV, GIFTS, HANDS, HOUR, BASE_DEPTS, OTHER_DEPT, activeItems, coinsOf, dayKey, deptList as deptListOf, deptNameError, deptOf, projectCoins, projectError, repoNameError, urgencyGrade, gradeOf, newId, openReqItems, strHash } from '../domain/rules'
 import { ui } from '../bridge'
@@ -49,6 +49,9 @@ export const useOfficeStore = defineStore('office', () => {
   // 科長（本機版）：各科室綁的 repo、科長寫的報告（後端寫，這裡只讀）
   const chiefRepos = ref<Record<string, string[]>>({})
   const chiefReports = ref<ChiefReport[]>([])
+  const flows = ref<Flow[]>([])
+  /** 只有會影響 3D 場景的部分變了才重蓋（busy 文字之類的不算） */
+  const flowsKey = computed(() => flows.value.map(f => f.id + f.stage + (f.sort.seen ? 1 : 0) + f.beats.map(x => x.id).join() + f.cards.filter(c => c.status === 'open').length).join('|'))
   const chiefMeta = ref<{ checkedAt?: string; nextAt?: string; running?: boolean; error?: string }>({})
   const customDepts = ref<string[]>([]) // 自己新增的科室（私人資料）
   const hiddenDepts = ref<string[]>([]) // 刪掉的內建科室
@@ -322,6 +325,7 @@ export const useOfficeStore = defineStore('office', () => {
           chiefReports.value = Array.isArray(v?.list) ? v.list : []
           chiefMeta.value = { checkedAt: v?.checkedAt, nextAt: v?.nextAt, running: !!v?.running, error: v?.error }
         }, () => {})
+        priv.doc('flows').onSnapshot(d => { const v = d.exists ? d.data()?.list : null; flows.value = Array.isArray(v) ? v : [] }, () => {})
       }
     }
     const sub = (c: 'members' | 'desk' | 'lounge') => (col: CollectionRef) => col.onSnapshot(snap => {
@@ -361,7 +365,7 @@ export const useOfficeStore = defineStore('office', () => {
     status, myKey, myId, hasSample, raw, reqs, secretItems, profileNames, guestPreview, lastSeen, muted, customDepts, hiddenDepts, deptList,
     lockDoc, lockLoaded, hasPin, isUnlocked, doorState, touch,
     projects, addProject, closeProject, reopenProject, requestGithub, completeStep,
-    chiefRepos, chiefReports, chiefMeta, saveChiefRepos,
+    chiefRepos, chiefReports, chiefMeta, saveChiefRepos, flows, flowsKey,
     members, me, hostM, isHost, reqKey, myReq, visibleMsgs, unread, waitingCount, coinsEarned,
     memberName, toLabel, speaker, recentEvents, usedToday,
     saveMember, saveDesk, setItemStatus, addItem, sendMsg, sendEvent, saveReq, setReqStatus, sendRequest,

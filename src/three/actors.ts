@@ -1,0 +1,73 @@
+// 團隊角色的每幀動作：照後端記的 beats（誰在什麼時候去找誰）決定位置、頭上的 ❓、兩人中間的 💬
+//   位置只看「beat 開始後過了幾秒」，所以畫面重蓋、重新整理都接得上
+import * as THREE from 'three'
+import { BEAT_MAX_AGE, legAt, legsTotal, type Leg } from '../domain/flow'
+import type { Beat, FlowRole } from '../domain/types'
+import { legsFor, SEAT } from './team'
+
+export interface Actor {
+  role: FlowRole; dept: string
+  home: THREE.Object3D // 在自己樓層的身體
+  visitor: THREE.Object3D | null // 下樓到 1F 時的身體（同一隻，另一層）
+  homeRot: number; homeY: number
+  beats: Beat[]
+  /** 頭上的名牌（家裡、1F 各一個；el 由畫面回填，用來換圖示） */
+  tags: { el?: HTMLElement | null }[]; alert: boolean
+  /** 兩人中間的 💬 */
+  talk: THREE.Object3D; talkTag: { el?: HTMLElement | null }
+}
+
+const cache = new WeakMap<Beat, Leg[]>()
+const legs = (b: Beat) => { let l = cache.get(b); if (!l) cache.set(b, (l = legsFor(b))); return l }
+
+/** 現在正在播的 beat（最舊的、還沒播完的那個；同一個角色一次只做一件事，前一件做完下一件才開始） */
+function current(a: Actor, now: number) {
+  let start = -Infinity
+  for (const b of a.beats) {
+    const at = Math.max(Date.parse(b.at), start), age = now - at
+    const total = legsTotal(legs(b)) * 1000
+    if (now - Date.parse(b.at) > BEAT_MAX_AGE + total) continue
+    if (age < 0) return null
+    if (age < total) return { b, sec: age / 1000 }
+    start = at + total
+  }
+  return null
+}
+
+const show = (el: HTMLElement | null | undefined, on: boolean) => { if (el) el.style.display = on ? '' : 'none' }
+function setIcon(a: Actor, ic: string) {
+  const t = ic || (a.alert ? '❗' : '')
+  for (const tag of a.tags) {
+    const el = tag.el?.querySelector('.ri') as HTMLElement | null
+    if (el && el.textContent !== t) { el.textContent = t; el.style.display = t ? '' : 'none' }
+  }
+}
+
+export function stepActors(list: Actor[], now: number, t: number) {
+  for (const a of list) {
+    const cur = current(a, now), h = a.home, v = a.visitor
+    if (!cur) { // 坐在座位上
+      h.visible = true; if (v) v.visible = false
+      const [x, z] = SEAT[a.role]
+      h.position.set(x, a.homeY + Math.sin(t * 1.5 + x) * .03, z); h.rotation.y = a.homeRot; h.rotation.z = 0
+      setIcon(a, ''); show(a.talkTag.el, false); continue
+    }
+    const p = legAt(legs(cur.b), cur.sec)
+    if (!p) continue
+    const inLobby = p.leg.floor === 'lobby'
+    h.visible = !inLobby; if (v) v.visible = inLobby
+    const body = inLobby && v ? v : h
+    body.position.set(p.x, a.homeY + (p.walking ? Math.abs(Math.sin(t * 9)) * .08 : 0), p.z)
+    if (p.walking) { body.rotation.y = p.rot; body.rotation.z = Math.sin(t * 9) * .05 }
+    else { body.rotation.z = 0; if (p.leg.talk && cur.b.target) body.rotation.y = Math.atan2(SEAT[cur.b.target][0] - p.x, SEAT[cur.b.target][1] - p.z) }
+    // 圖示：想問題時 ❓、到交流區 ❗、講話時兩人中間 💬
+    const asking = cur.b.ask && p.i === 0 && !p.walking && p.leg.path.length === 1
+    const talking = !!p.leg.talk && !p.walking
+    setIcon(a, asking || (cur.b.ask && p.walking && p.leg.talk) ? '❓' : inLobby && !p.walking ? '❗' : '')
+    show(a.talkTag.el, talking)
+    if (talking && cur.b.target) {
+      const [tx, tz] = SEAT[cur.b.target]
+      a.talk.position.set((p.x + tx) / 2, 2.7, (p.z + tz) / 2)
+    }
+  }
+}

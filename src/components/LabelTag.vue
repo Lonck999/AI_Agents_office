@@ -37,8 +37,17 @@ defineProps<{ l: LabelVM }>()
     <div class="bub" :class="{ ai: l.ai }">{{ l.text }}</div>
   </button>
 
+  <!-- 角色名牌（分類、PM、SA），圖示由引擎每幀換 -->
+  <button v-else-if="l.type === 'role'" class="tag role" type="button" :aria-label="l.aria" @click="l.act()">
+    <span class="ri" :style="{ display: l.icon ? '' : 'none' }">{{ l.icon }}</span>
+    <div class="badge"><span class="nm">{{ l.text }}</span></div>
+  </button>
+
+  <!-- 兩人講話時中間的 💬 -->
+  <div v-else-if="l.type === 'talk'" class="tag talk" style="display: none" aria-hidden="true"><span>💬</span></div>
+
   <!-- 局長室門禁 -->
-  <button v-else class="tag door" :class="l.state" type="button" :aria-label="l.aria" @click="l.act()">
+  <button v-else-if="l.type === 'door'" class="tag door" :class="l.state" type="button" :aria-label="l.aria" @click="l.act()">
     <div class="badge"><span class="nm">{{ l.text }}</span></div>
   </button>
 </template>

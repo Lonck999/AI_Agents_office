@@ -2,6 +2,10 @@
 import * as THREE from 'three'
 import { SOFT, animalOf, waitH } from '../../domain/rules'
 import { chiefCounts } from '../../domain/chief'
+import { hasTeam, ROLE_NAME } from '../../domain/flow'
+import type { FlowRole } from '../../domain/types'
+import type { Actor } from '../actors'
+import { DESK_Z, SEAT } from '../team'
 import { isLocal } from '../../composables/useLocal'
 import type { Build } from '../build'
 import { BD, BW, C, CLEAR, FROST, blend, cyl, emi, mat, put, rbox } from '../kit'
@@ -41,6 +45,7 @@ export function floorDept(b: Build, g: THREE.Group, f: number, r: DeptRoom, i: n
   put(g, cyl(.25, .25, .6, 12, mat(0x9ec7d6, .2)), 17.3, 1.37, 1.6)
   plant(g, -17, 10.6, 1); plant(g, 13.4, 10.6, 1); plant(g, -17, -10.6, .9)
   if (isLocal.value) chief(b, g, f, r.name)
+  if (isLocal.value && hasTeam(r.name)) team(b, g, f, r.name)
   b.signAt(g, -2, 3.7, -11.4, {
     f, go: id, text: r.name, n: r.items.length, extra: Math.max(0, r.items.length - n),
     oldest: Math.max(0, ...r.items.map(waitH)), color: r.color,
@@ -65,10 +70,41 @@ function chief(b: Build, g: THREE.Group, f: number, dept: string) {
   put(dg, rbox(.9, .1, .9, mat(C.LINEN, .95)), 0, .62, 1.05) // 椅子
   put(dg, rbox(.9, .8, .1, mat(C.LINEN, .95)), 0, 1.05, 1.47)
   ;[-.38, .38].forEach(x => put(dg, rbox(.06, .6, .06, mat(C.WALNUT_MID)), x, .3, 1.05))
-  const bn = makeBunny('chat', 7, { fur: 0xf3ead8, tie: true }); bn.position.set(0, -.1, 1.05); bn.rotation.y = Math.PI; dg.add(bn)
+  const bn = makeBunny('chat', 7, { animal: 'bear', fur: 0x8a5a3a, tie: true }); bn.position.set(0, -.1, 1.05); bn.rotation.y = Math.PI; dg.add(bn)
   bn.userData.arm.visible = c.request > 0 // 有請求合併就舉手
   const act = () => nav.openChief(dept)
   b.deco(bn, 'bob', f, 1.1, act)
   const sub = !repos.length ? '還沒綁 repo' : c.request ? `${c.request} 件請求合併` : c.issues ? `${c.issues} 份報告` : '沒有新的 PR'
   b.signAt(g, X - .6, 3.3, 0, { f, text: `${dept}科長`, sub, act })
+}
+
+/** 科室團隊（目前只有工作科）：PM（柴犬）、SA（貓咪）坐在科室前排；走路、下樓由 actors.ts 每幀處理 */
+const TEAM: { role: FlowRole; animal: string; fur?: number }[] = [{ role: 'pm', animal: 'shiba' }, { role: 'sa', animal: 'cat' }]
+function team(b: Build, g: THREE.Group, f: number, dept: string) {
+  const { S, nav } = b
+  const flows = S.flows.filter(x => x.dept === dept)
+  const waiting = flows.some(x => x.cards.some(c => c.status === 'open'))
+  for (const t of TEAM) {
+    const [x] = SEAT[t.role]
+    const dg = new THREE.Group(); dg.position.set(x, 0, DESK_Z); g.add(dg); dg.add(makeDesk())
+    const mk = () => { const o = makeBunny('chat', 0, { animal: t.animal, fur: t.fur }); o.rotation.y = Math.PI; o.position.y = -.1; return o }
+    const home = mk(); g.add(home)
+    const lobby = b.floors[1], visitor = lobby ? mk() : null
+    if (visitor) { visitor.visible = false; lobby.add(visitor) }
+    const act = () => nav.openLounge()
+    const talk = b.anchorAt(g, 0, 2.7, 0)
+    const a: Actor = {
+      role: t.role, dept, home, visitor, homeRot: Math.PI, homeY: -.1,
+      beats: flows.flatMap(x => x.beats.filter(y => y.actor === t.role)).sort((p, q) => p.at.localeCompare(q.at)),
+      tags: [], alert: t.role === 'pm' && waiting, talk, talkTag: {},
+    }
+    const name = `${dept}科 ${ROLE_NAME[t.role]}`
+    const homeTag = { key: `r:${dept}:${t.role}`, o: home, f, text: ROLE_NAME[t.role], icon: '', aria: name, act, tag: {} }
+    b.roles.push(homeTag); a.tags.push(homeTag.tag)
+    if (visitor) { const vt = { key: `r1:${dept}:${t.role}`, o: visitor, f: 1, text: name, icon: '', aria: name + '在交流區', act, tag: {} }; b.roles.push(vt); a.tags.push(vt.tag) }
+    b.talks.push({ key: `t:${dept}:${t.role}`, o: talk, f, tag: a.talkTag })
+    b.objs.push({ b: home, f, phase: 0, act }) // 可以點（動作交給 actors）
+    if (visitor) b.objs.push({ b: visitor, f: 1, phase: 0, act })
+    b.actors.push(a)
+  }
 }

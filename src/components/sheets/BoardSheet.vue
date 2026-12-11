@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
-import { OTHER_DEPT, fmt, projectStatus, repoNameError, stepProgress, suggestRepoName } from '../../domain/rules'
+import { computed, onMounted, ref } from 'vue'
+import { fmt, projectStatus, stepProgress } from '../../domain/rules'
 import type { Project, StepStatus } from '../../domain/types'
 import { useOffice } from '../../composables/useOffice'
 import { useOfficeStore } from '../../stores/office'
 import { githubReady, isLocal, openSetup, syncNow, syncState } from '../../composables/useLocal'
+import { api } from '../../runtime/api'
 
 const office = useOffice()
 const store = useOfficeStore()
@@ -23,23 +24,18 @@ const expanded = ref<string | null>(null)
 const adding = ref(false)
 const name = ref('')
 const desc = ref('')
-// 本機版連好 GitHub：新建專案會建一個私人 repo，並交給所屬科室的科長
-const dept = ref(store.deptList.find(d => d !== OTHER_DEPT) || OTHER_DEPT)
-const repoName = ref('')
-let repoTouched = false
-watch(name, n => { if (!repoTouched) repoName.value = suggestRepoName(n) })
-const repoErr = computed(() => (githubReady.value && repoName.value ? repoNameError(repoName.value) : ''))
+// 本機版連好 GitHub：只填名稱和說明，交給佈告欄旁的分類（企鵝）問完再決定科室、建 repo
 const err = ref('')
 const busy = ref(false)
 async function add() {
   if (!store.isUnlocked) return office.openGate()
   busy.value = true
-  err.value = await store.addProject(name.value, desc.value, githubReady.value, githubReady.value ? { dept: dept.value, repoName: repoName.value } : {})
+  err.value = await store.addProject(name.value, desc.value, false)
   busy.value = false
   if (err.value) return
-  office.toast(githubReady.value ? `「${name.value.trim()}」貼上佈告欄，正在建到 GitHub…` : `「${name.value.trim()}」貼上佈告欄了`)
-  if (githubReady.value) syncNow(true)
-  name.value = ''; desc.value = ''; repoName.value = ''; repoTouched = false; adding.value = false
+  if (githubReady.value) { office.toast(`「${name.value.trim()}」貼上佈告欄了，分類企鵝在想要問你什麼`); api('/flow/start', {}).catch(() => {}) }
+  else office.toast(`「${name.value.trim()}」貼上佈告欄了`)
+  name.value = ''; desc.value = ''; adding.value = false
 }
 
 const armed = ref('') // 結案要按兩次
@@ -120,18 +116,10 @@ function span(p: Project) {
     <form v-if="adding" class="newproj" @submit.prevent="add">
       <input v-model="name" maxlength="30" placeholder="專案名稱，例如：零用金系統" aria-label="專案名稱" required>
       <textarea v-model="desc" maxlength="300" rows="3" placeholder="專案說明：要做什麼、做到什麼程度算完成" aria-label="專案說明" required />
-      <template v-if="githubReady">
-        <label class="field">科室（這個科室的科長管它的 PR）
-          <select v-model="dept" aria-label="科室"><option v-for="d in store.deptList" :key="d" :value="d">{{ d }}</option></select>
-        </label>
-        <label class="field">GitHub repo 名稱（會建成私人 repo；同名的已經有就直接用）
-          <input v-model="repoName" maxlength="100" placeholder="英文，例如 petty-cash" aria-label="repo 名稱" spellcheck="false" @input="repoTouched = true">
-        </label>
-        <p v-if="repoErr" class="ro err">{{ repoErr }}</p>
-      </template>
+      <p v-if="githubReady" class="ro">貼上後，佈告欄旁的分類企鵝會問你幾個問題、決定科室，再幫你建 GitHub repo。</p>
       <div class="row">
         <button class="btn" type="button" @click="adding = false; err = ''">取消</button>
-        <button class="btn primary" type="submit" :disabled="busy || !name.trim() || !desc.trim() || (githubReady && (!repoName.trim() || !!repoErr))">貼上佈告欄</button>
+        <button class="btn primary" type="submit" :disabled="busy || !name.trim() || !desc.trim()">貼上佈告欄</button>
       </div>
     </form>
     <button v-else class="btn primary block" type="button" @click="adding = true">＋ 新建專案</button>

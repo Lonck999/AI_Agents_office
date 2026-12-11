@@ -63,6 +63,18 @@ export function buildLabels(b: Build, room: string, vf: number, act: LabelAction
     add({ key: 'b:' + x.from + ':' + (x.as || 'me'), type: 'bubble', ai: isAi, act: () => act.openLounge(), text: t.slice(0, 44) + (t.length > 44 ? '⋯' : '') }, seat, 2.6)
   })
 
+  // 角色名牌（分類、PM、SA）；圖示由 actors.ts 每幀換
+  b.roles.forEach(r => {
+    if (r.f !== vf) return
+    const vm: LabelVM = { key: r.key, type: 'role', act: r.act || (() => {}), aria: r.aria, text: r.text, icon: r.icon }
+    add(vm, r.o, 2.5); bindEl(r.tag, vm)
+  })
+  b.talks.forEach(t => {
+    if (t.f !== vf) return
+    const vm: LabelVM = { key: t.key, type: 'talk', act: () => {} }
+    add(vm, t.o, 0); bindEl(t.tag, vm)
+  })
+
   b.doors.forEach((d, i) => {
     if (d.f !== vf) return
     const st = S.doorState
@@ -91,7 +103,13 @@ const MOVES: [number, number][] = (() => {
   return out.sort((a, b) => Math.abs(a[0]) * 1.4 + Math.abs(a[1]) - (Math.abs(b[0]) * 1.4 + Math.abs(b[1])))
 })()
 // 招牌、門禁先擺（固定在原位附近），再來承辦人，最後才是對話泡泡
-const RANK: Record<string, number> = { door: 0, sign: 1, desk: 2, bubble: 3 }
+const RANK: Record<string, number> = { door: 0, sign: 1, role: 2, desk: 2, talk: 3, bubble: 3 }
+
+/** 讓 actors.ts 拿到畫面回填的 DOM（vm 每次重蓋都換新） */
+function bindEl(tag: { el?: HTMLElement | null }, vm: LabelVM) { Object.defineProperty(tag, 'el', { configurable: true, get: () => vm.el }) }
+
+/** 物件和它的上層都看得到（下樓的角色在原樓層的身體會藏起來） */
+function shown(o: THREE.Object3D | null) { for (; o; o = o.parent) if (!o.visible) return false; return true }
 
 const hit = (a: Rect, b: Rect) => a.l < b.r + PAD && b.l < a.r + PAD && a.t < b.b + PAD && b.t < a.b + PAD
 
@@ -110,6 +128,9 @@ export class LabelPlacer {
     for (const { vm, anchor, dy } of list) {
       const el = vm.el
       if (!el) continue
+      if (!shown(anchor)) { if (el.style.visibility !== 'hidden') el.style.visibility = 'hidden'; continue }
+      if (el.style.visibility) el.style.visibility = ''
+      if (el.style.display === 'none') continue
       anchor.getWorldPosition(v); v.y += dy; v.project(cam)
       const pt = { el, key: vm.key, ax: (v.x * .5 + .5) * innerWidth, ay: (-v.y * .5 + .5) * innerHeight, rank: RANK[vm.type] ?? 2, ...this.size(el) }
       if (vm.type === 'sign' && vm.floor) floors.push(pt); else rest.push(pt)

@@ -66,3 +66,43 @@ export interface ChiefReport {
 }
 export interface ChiefReposDoc { repos: Record<string, string[]>; updatedAt?: string }
 export interface ChiefReportsDoc { list: ChiefReport[]; checkedAt?: string; nextAt?: string; running?: boolean; error?: string; updatedAt?: string }
+
+// ---------- 工作流程：分類 → PM → SA（本機版，後端寫，前端只讀） ----------
+export type FlowStage =
+  | 'sort' // 分類角色在問問題
+  | 'repo' // 分類完，等局長確認科室和 repo 名稱
+  | 'creating' // 建 repo、GitHub 卡片中
+  | 'pm-ask' // PM 在交流區問需求，等局長回
+  | 'sa-plan' // SA 規劃中
+  | 'sa-ask' // SA 有疑問，PM 在交流區問局長
+  | 'review' // 架構好了，等局長同意
+  | 'approved' // 局長同意架構（第 2 階段從這裡接）
+  | 'no-team' // 分到的科室還沒有團隊
+export type FlowRole = 'pm' | 'sa'
+export interface FlowCard {
+  id: string; flowId: string; dept: string; from: FlowRole
+  kind: 'question' | 'approval'
+  text: string
+  status: 'open' | 'answered' | 'approved'
+  answer?: string
+  at: string; answeredAt?: string
+  /** 哪一輪問的（同一輪全部回完才往下走） */
+  round: string
+}
+/** 一段動畫：角色走去找另一個角色（visit），或下樓到交流區留言（lounge） */
+export interface Beat { id: string; at: string; dept: string; actor: FlowRole; kind: 'visit' | 'lounge'; target?: FlowRole; ask?: boolean }
+export interface Flow {
+  id: string // = 專案 id
+  project: string
+  stage: FlowStage
+  dept?: string
+  sort: { msgs: { who: 'ai' | 'me'; text: string }[]; seen?: boolean; proposal?: { dept: string; isNew: boolean; reason: string; repoName: string } }
+  pm: { qa: { q: string; a: string }[]; requirements?: string }
+  sa: { qa: { q: string; a: string }[]; feedback: string[]; rev: number; plan?: { stack: string; summary: string; arch: string; flow: string } }
+  cards: FlowCard[]
+  beats: Beat[]
+  busy?: string // 後端正在做什麼（給畫面顯示「SA 規劃中…」）
+  error?: string
+  updatedAt: string
+}
+export interface FlowsDoc { list: Flow[]; updatedAt?: string }

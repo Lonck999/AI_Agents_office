@@ -1,6 +1,7 @@
 // 一次「蓋大樓」的上下文：樓層表、房間（zone）、會動的物件、招牌、玻璃牆。
 // 每次資料變動都會 new 一個新的 Build，舊的整個丟掉，不需要手動清狀態。
 import * as THREE from 'three'
+import type { Actor } from './actors'
 import type { Item, Member } from '../domain/types'
 import type { useOfficeStore } from '../stores/office'
 import { BD, BW, C, CLEAR, FH, FROST, GLASS, emi, mat, put, rbox, setSeed } from './kit'
@@ -21,6 +22,7 @@ export interface Nav {
   openArchive(): void
   openChief(dept: string): void
   openMeeting(): void
+  openSort(): void
   lockNow(): void
 }
 
@@ -39,6 +41,10 @@ export interface Walk {
   at: number; to: number; prev: number; wait: number; last: number
 }
 
+/** 角色頭上的名牌（分類、PM、SA）和兩人中間的 💬；vm 由 buildLabels 填 */
+export interface RoleTag { key: string; o: THREE.Object3D; f: number; text: string; icon: string; aria: string; act?: () => void; tag: { el?: HTMLElement | null } }
+export interface TalkTag { key: string; o: THREE.Object3D; f: number; tag: { el?: HTMLElement | null } }
+
 export interface Sign {
   o?: THREE.Object3D; f: number; text: string; sub?: string; go?: string; act?: () => void
   n?: number; extra?: number; oldest?: number; cls?: string; color?: number; floor?: boolean; tea?: boolean
@@ -55,6 +61,9 @@ export class Build {
   teaSeats: Record<string, THREE.Object3D> = {}
   aiSeats: Record<string, THREE.Object3D> = {}
   doors: { o: THREE.Object3D; f: number }[] = []
+  actors: Actor[] = []
+  roles: RoleTag[] = []
+  talks: TalkTag[] = []
   /** 局長室的門：pivot 是門軸，target 是要轉到的角度（引擎每幀慢慢轉過去） */
   door: { pivot: THREE.Object3D; target: number } | null = null
 

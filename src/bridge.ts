@@ -1,7 +1,7 @@
 import { ref, shallowRef } from 'vue'
 
 // 3D 引擎（src/three）跟 Vue 之間的橋：引擎只說「開哪個視窗」「跳什麼提示」，畫面交給元件
-export type SheetType = 'item' | 'lounge' | 'board' | 'mine' | 'send' | 'wall' | 'guide' | 'gate' | 'floor' | 'archive' | 'chief' | 'meeting'
+export type SheetType = 'item' | 'lounge' | 'board' | 'mine' | 'send' | 'wall' | 'guide' | 'gate' | 'floor' | 'archive' | 'chief' | 'meeting' | 'sort'
 export interface SheetState { type: SheetType; props: Record<string, any>; key: number }
 
 // shallowRef：props 裡有 Three.js 物件，不能被 Vue 深層 proxy
@@ -25,6 +25,8 @@ export type LabelVM =
   | LabelBase & { type: 'sign'; aria: string; cls: string; floor: boolean; text: string; sub: string; color: string | null; count: string | null; wait: Wait | null }
   | LabelBase & { type: 'bubble'; ai: boolean; text: string }
   | LabelBase & { type: 'door'; aria: string; state: string; text: string }
+  | LabelBase & { type: 'role'; aria: string; text: string; icon: string }
+  | LabelBase & { type: 'talk' }
 export const labels = shallowRef<LabelVM[]>([])
 // 樓層招牌太擠時的虛線引導線：SVG 由 LabelLayer 放，裡面的線由引擎每幀直接畫
 export const leaders: { el: SVGSVGElement | null } = { el: null }

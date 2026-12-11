@@ -21,3 +21,26 @@
     line-height: 1.7;
   }
 }
+
+// 分類、交流區卡片的對話紀錄
+.chatlog{display:flex;flex-direction:column;gap:6px;margin:8px 0}
+.chatlog .cm{margin:0;padding:7px 11px;border-radius:12px;max-width:85%;line-height:1.5;white-space:pre-wrap}
+.chatlog .cm.ai{align-self:flex-start;background:color-mix(in srgb,var(--ink) 8%,transparent)}
+.chatlog .cm.me{align-self:flex-end;background:color-mix(in srgb,var(--done) 22%,transparent)}
+.chatlog .cm.busy{opacity:.7;font-style:italic}
+
+.fcards{margin:6px 0 14px;padding-bottom:10px;border-bottom:1px solid var(--line)}
+.fcard{border:1.5px solid var(--pending);background:color-mix(in srgb,var(--pending) 10%,transparent);border-radius:12px;padding:10px 12px;margin:8px 0}
+.fcard.approval{border-color:var(--done);background:color-mix(in srgb,var(--done) 10%,transparent)}
+.fcard.done{border-color:var(--line);background:none;opacity:.85}
+.fcard .who{font-size:12px;color:var(--muted)}
+.fcard .q{margin:4px 0 6px;white-space:pre-wrap;line-height:1.5}
+.fcard .a{margin:0;font-size:13px;white-space:pre-wrap}
+.fcard .newproj{margin-top:6px}
+
+.plan{border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin:8px 0 14px}
+.plan h5{margin:10px 0 4px;font-size:13px}
+.plan .stack{white-space:pre-wrap;font:inherit;font-size:13px;line-height:1.55;margin:0;background:color-mix(in srgb,var(--ink) 6%,transparent);border-radius:8px;padding:8px 10px}
+.mermaid-fig{margin:0;overflow-x:auto;background:#fff;border-radius:8px;padding:6px}
+.mermaid-fig .mm svg{max-width:100%;height:auto}
+.mm-src{white-space:pre-wrap;font-size:12px}

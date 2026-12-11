@@ -4,6 +4,8 @@ import { storeToRefs } from 'pinia'
 import { GIFTS, fmt } from '../../domain/rules'
 import { useOffice } from '../../composables/useOffice'
 import { useOfficeStore } from '../../stores/office'
+import { isLocal } from '../../composables/useLocal'
+import FlowCards from '../FlowCards.vue'
 
 const props = defineProps<{ pre: { to?: string; qto?: string; text?: string } }>()
 const office = useOffice()
@@ -76,6 +78,7 @@ watch(() => msgs.value.length, async () => { await nextTick(); toBottom() })
 <template>
   <h3 id="sheetTitle">交流區</h3>
   <p class="ro">這裡的留言和互動，開發局裡每個人都看得到。</p>
+  <FlowCards v-if="isLocal" />
   <ul ref="list" class="chat">
     <li v-if="!msgs.length" class="ro">還沒有人留言。先打聲招呼吧。</li>
     <template v-for="x in msgs" :key="x.id">

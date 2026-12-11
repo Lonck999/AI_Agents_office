@@ -6,6 +6,7 @@ import { createSound } from '../audio/sound'
 import { leaders, ui, type SheetType } from '../bridge'
 import type { DeskObj } from '../domain/types'
 import { animate } from './animate'
+import { stepActors } from './actors'
 import { Build, ground, type Nav, type Obj, type Store } from './build'
 import { floorBoss } from './floors/boss'
 import { floorDept } from './floors/dept'
@@ -35,6 +36,7 @@ export interface OfficeApi {
   openArchive(): void
   openChief(dept: string): void
   openMeeting(): void
+  openSort(): void
   openGuide(): void
   openGate(): void
   openFloor(): void
@@ -56,7 +58,7 @@ export function mountOffice({ stage, store: S }: { stage: HTMLElement; store: St
   const placer = new LabelPlacer()
 
   /* ---------- 蓋大樓 ---------- */
-  const nav: Nav = { go, openLounge: () => openLounge(), openBoard, openMine, openSend, openWall, openGate, lockNow, openArchive, openChief, openMeeting }
+  const nav: Nav = { go, openLounge: () => openLounge(), openBoard, openMine, openSend, openWall, openGate, lockNow, openArchive, openChief, openMeeting, openSort }
 
   function clearWorld() {
     rig.world.traverse(o => { if (o instanceof THREE.Mesh) o.geometry.dispose() }) // 材質有快取共用，不丟
@@ -134,6 +136,7 @@ export function mountOffice({ stage, store: S }: { stage: HTMLElement; store: St
   function openLounge(pre: LoungePre = {}) { openSheet('lounge', { pre }) }
   function openBoard() { openSheet('board') }
   /** 會議室：局務會議的紀錄 */
+  function openSort() { go('tea'); openSheet('sort') }
   function openMeeting() { go('partners'); openSheet('meeting') }
   /** 科長（本機版）：局長才看得到，鎖著要先刷卡 */
   function openChief(dept: string) {
@@ -187,6 +190,7 @@ export function mountOffice({ stage, store: S }: { stage: HTMLElement; store: St
   const t0 = performance.now()
   function tick(now: number) {
     if (!REDUCE) animate(b.objs, (now - t0) / 1000, rig.curVF)
+    stepActors(b.actors, Date.now(), (now - t0) / 1000)
     if (b.door) { const r = b.door.pivot.rotation; r.y += (b.door.target - r.y) * (REDUCE ? 1 : .06) }
     rig.step(REDUCE)
     rig.render()
@@ -197,13 +201,13 @@ export function mountOffice({ stage, store: S }: { stage: HTMLElement; store: St
   const onResize = () => { clearTimeout(rt); rt = setTimeout(layout, 120) }
   addEventListener('resize', onResize)
 
-  const stopWatch = watch(() => [S.members, S.reqs, S.doorState, S.visibleMsgs, S.isHost, S.profileNames, S.deptList, S.projects, S.chiefRepos, S.chiefReports], layout)
+  const stopWatch = watch(() => [S.members, S.reqs, S.doorState, S.visibleMsgs, S.isHost, S.profileNames, S.deptList, S.projects, S.chiefRepos, S.chiefReports, S.flowsKey], layout)
   layout()
   raf = requestAnimationFrame(tick)
 
   return {
     go, turn: d => { rig.yawT += d }, openDesk, cycleSound: () => snd.cycle(), close, toast, play: k => snd.play(k),
-    openItem, openLounge, openBoard, openMine, openSend, openWall, openArchive, openChief, openMeeting, openGuide, openGate, openFloor, setPreview, lockNow,
+    openItem, openLounge, openBoard, openMine, openSend, openWall, openArchive, openChief, openMeeting, openSort, openGuide, openGate, openFloor, setPreview, lockNow,
     dispose() {
       cancelAnimationFrame(raf); clearTimeout(rt); stopWatch(); unbind(); snd.dispose()
       removeEventListener('resize', onResize)

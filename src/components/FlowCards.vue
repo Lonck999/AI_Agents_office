@@ -1,0 +1,63 @@
+<script setup lang="ts">
+// 交流區最上面：角色來問局長的卡片。還沒回的排前面，每張底下直接回覆；架構卡可以「同意」
+import { computed, reactive, ref } from 'vue'
+import { api } from '../runtime/api'
+import { fmt } from '../domain/rules'
+import { doneCards, openCards, ROLE_NAME } from '../domain/flow'
+import type { FlowCard } from '../domain/types'
+import { useOfficeStore } from '../stores/office'
+import { useOffice } from '../composables/useOffice'
+
+const store = useOfficeStore()
+const office = useOffice()
+const open = computed(() => openCards(store.flows))
+const done = computed(() => doneCards(store.flows).slice(0, 10))
+const busyFlows = computed(() => store.flows.filter(f => f.busy || f.error))
+const showDone = ref(false)
+const draft = reactive<Record<string, string>>({})
+const sending = ref('')
+const err = ref('')
+
+const who = (c: FlowCard) => `${c.dept}科 ${ROLE_NAME[c.from]}`
+const project = (c: FlowCard) => store.flows.find(f => f.id === c.flowId)?.project || ''
+
+async function send(c: FlowCard, path: string, body: object) {
+  if (!store.isUnlocked) return office.openGate()
+  sending.value = c.id; err.value = ''
+  try { await api(path, body); delete draft[c.id] } catch (e) { err.value = (e as Error).message } finally { sending.value = '' }
+}
+const reply = (c: FlowCard) => (draft[c.id] || '').trim() && send(c, '/flow/reply', { cardId: c.id, text: draft[c.id] })
+const approve = (c: FlowCard) => send(c, '/flow/approve', { cardId: c.id })
+const retry = (id: string) => api('/flow/retry', { id }).catch(e => { err.value = (e as Error).message })
+</script>
+
+<template>
+  <section v-if="open.length || done.length || busyFlows.length" class="fcards" aria-label="角色的問題">
+    <h4>找你的問題<template v-if="open.length">（{{ open.length }}）</template></h4>
+    <p v-for="f in busyFlows" :key="f.id" class="ro" :class="{ err: f.error && !f.busy }">
+      「{{ f.project }}」：{{ f.busy || f.error }}
+      <button v-if="f.error && !f.busy" class="btn link-plain" type="button" @click="retry(f.id)">再試一次</button>
+    </p>
+    <article v-for="c in open" :key="c.id" class="fcard" :class="c.kind">
+      <div class="who">❗ {{ who(c) }}・「{{ project(c) }}」・{{ fmt(c.at) }}</div>
+      <p class="q">{{ c.text }}</p>
+      <div v-if="c.kind === 'approval'" class="row">
+        <button class="btn" type="button" @click="office.close(); office.openMeeting()">去會議室看</button>
+        <button class="btn primary" type="button" :disabled="!!sending" @click="approve(c)">同意</button>
+      </div>
+      <form class="newproj" @submit.prevent="reply(c)">
+        <textarea v-model="draft[c.id]" rows="2" maxlength="2000" :placeholder="c.kind === 'approval' ? '要改的地方（寫了就是不同意，SA 會照著改）' : '回覆'" :aria-label="'回覆' + who(c)" />
+        <div class="row"><button class="btn" :class="{ primary: c.kind !== 'approval' }" type="submit" :disabled="!!sending || !(draft[c.id] || '').trim()">{{ c.kind === 'approval' ? '回覆意見' : '回覆' }}</button></div>
+      </form>
+    </article>
+    <button v-if="done.length" class="btn link-plain" type="button" @click="showDone = !showDone">{{ showDone ? '收起' : '看回過的' }}（{{ done.length }}）</button>
+    <template v-if="showDone">
+      <article v-for="c in done" :key="c.id" class="fcard done">
+        <div class="who">{{ who(c) }}・「{{ project(c) }}」</div>
+        <p class="q">{{ c.text }}</p>
+        <p class="a">{{ c.status === 'approved' ? '✅ 你同意了' : '你：' + c.answer }}</p>
+      </article>
+    </template>
+    <p v-if="err" class="ro err" role="alert">{{ err }}</p>
+  </section>
+</template>
