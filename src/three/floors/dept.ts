@@ -5,15 +5,14 @@ import { chiefCounts } from '../../domain/chief'
 import { hasTeam, ROLE_NAME } from '../../domain/flow'
 import type { FlowRole } from '../../domain/types'
 import type { Actor } from '../actors'
-import { DESK_Z, SEAT } from '../team'
+import { DESK_OFF, POD_D, POD_W, STAFF_ROW_Z, TEAM_POD } from '../team'
 import { isLocal } from '../../composables/useLocal'
 import type { Build } from '../build'
 import { BD, BW, C, CLEAR, FROST, blend, cyl, emi, mat, put, rbox } from '../kit'
 import { makeBunny, makeDesk, plant, rug } from '../models'
 import type { DeptRoom } from '../plan'
 
-const POD_W = 7.8, POD_D = 6.6 // 一座隔間的大小（原版科室玻璃屋）
-const MAX = 24 // 一層最多 6 座隔間
+const MAX = 24 // 一層最多 6 座隔間（有團隊的科室前排給團隊，承辦人最多 3 座）
 
 export function floorDept(b: Build, g: THREE.Group, f: number, r: DeptRoom, i: number) {
   const host = b.S.hostM, id = 'd' + i
@@ -21,12 +20,13 @@ export function floorDept(b: Build, g: THREE.Group, f: number, r: DeptRoom, i: n
   rug(g, 0, 0, BW - .4, BD - .4, blend(r.color, 0xf1ede6, .85), -.025)
   rug(g, -2, 0, 30.4, 22.4, blend(r.color, 0xf1ede6, .7), .005)
   // 每 4 位一座玻璃隔間（2×2，跟原版一樣）；門鎖著是霧面，開門後變透明
-  const shown = r.items.slice().sort((a, b) => waitH(b) - waitH(a)).slice(0, MAX)
+  const withTeam = isLocal.value && hasTeam(r.name)
+  const shown = r.items.slice().sort((a, b) => waitH(b) - waitH(a)).slice(0, withTeam ? 12 : MAX)
   const n = shown.length, pods = Math.ceil(n / 4)
-  const cols = pods === 4 ? 2 : Math.min(3, pods), rows = Math.ceil(pods / Math.max(1, cols))
+  const cols = withTeam ? Math.min(3, pods) : pods === 4 ? 2 : Math.min(3, pods), rows = Math.ceil(pods / Math.max(1, cols))
   const glass = host.key === b.S.myKey && b.S.isUnlocked ? CLEAR : FROST
   for (let p = 0; p < pods; p++) {
-    const px = -2 + (p % cols - (cols - 1) / 2) * 9.4, pz = -.6 + (Math.floor(p / cols) - (rows - 1) / 2) * 8.8
+    const px = -2 + (p % cols - (cols - 1) / 2) * 9.4, pz = withTeam ? STAFF_ROW_Z : -.6 + (Math.floor(p / cols) - (rows - 1) / 2) * 8.8
     rug(g, px, pz, POD_W - .2, POD_D - .2, blend(r.color, 0xf1ede6, .55), .01)
     b.glassRoom(g, f, px, pz, POD_W, POD_D, 2.7, glass, 1.6, 's')
     shown.slice(p * 4, p * 4 + 4).forEach((a, j) => {
@@ -37,7 +37,7 @@ export function floorDept(b: Build, g: THREE.Group, f: number, r: DeptRoom, i: n
       b.objs.push({ a, m: host, b: bn, f, room: id, h, phase: (k * 1.37 + i) % 6 })
     })
   }
-  if (!n) { plant(g, -2, 0, 1.3); plant(g, -8, -4, 1); plant(g, 4, 4, 1) }
+  if (!n && !withTeam) { plant(g, -2, 0, 1.3); plant(g, -8, -4, 1); plant(g, 4, 4, 1) } // 空樓層才擺；有團隊就不擺
   // 科室門面：色牌牆、白板、茶水間
   put(g, rbox(6, 2.2, .12, mat(blend(r.color, 0xffffff, .15), .6)), -2, 2.2, -11.5)
   put(g, rbox(.1, 1.8, 3.6, mat(C.CHAR, .4)), -17.4, 2, 0); put(g, rbox(.02, 1.6, 3.4, emi(0xbcd3dc, .25), false), -17.34, 2, 0)
@@ -45,7 +45,7 @@ export function floorDept(b: Build, g: THREE.Group, f: number, r: DeptRoom, i: n
   put(g, cyl(.25, .25, .6, 12, mat(0x9ec7d6, .2)), 17.3, 1.37, 1.6)
   plant(g, -17, 10.6, 1); plant(g, 13.4, 10.6, 1); plant(g, -17, -10.6, .9)
   if (isLocal.value) chief(b, g, f, r.name)
-  if (isLocal.value && hasTeam(r.name)) team(b, g, f, r.name)
+  if (withTeam) team(b, g, f, r.name, glass, r.color)
   b.signAt(g, -2, 3.7, -11.4, {
     f, go: id, text: r.name, n: r.items.length, extra: Math.max(0, r.items.length - n),
     oldest: Math.max(0, ...r.items.map(waitH)), color: r.color,
@@ -78,15 +78,17 @@ function chief(b: Build, g: THREE.Group, f: number, dept: string) {
   b.signAt(g, X - .6, 3.3, 0, { f, text: `${dept}科長`, sub, act })
 }
 
-/** 科室團隊（目前只有工作科）：PM（柴犬）、SA（貓咪）坐在科室前排；走路、下樓由 actors.ts 每幀處理 */
+/** 科室團隊（目前只有工作科）：坐在前排的 4 人玻璃隔間（PM 柴犬、SA 貓咪，另兩個位子留給之後的角色）；走路、下樓由 actors.ts 每幀處理 */
 const TEAM: { role: FlowRole; animal: string; fur?: number }[] = [{ role: 'pm', animal: 'shiba' }, { role: 'sa', animal: 'cat' }]
-function team(b: Build, g: THREE.Group, f: number, dept: string) {
+function team(b: Build, g: THREE.Group, f: number, dept: string, glass: THREE.Material, color: number) {
   const { S, nav } = b
+  const [px, pz] = TEAM_POD
+  rug(g, px, pz, POD_W - .2, POD_D - .2, blend(color, 0xf1ede6, .55), .01)
+  b.glassRoom(g, f, px, pz, POD_W, POD_D, 2.7, glass, 1.6, 's')
+  DESK_OFF.forEach(([dx, dz]) => { const dg = new THREE.Group(); dg.position.set(px + dx, 0, pz + dz); g.add(dg); dg.add(makeDesk()) })
   const flows = S.flows.filter(x => x.dept === dept)
   const waiting = flows.some(x => x.cards.some(c => c.status === 'open'))
   for (const t of TEAM) {
-    const [x] = SEAT[t.role]
-    const dg = new THREE.Group(); dg.position.set(x, 0, DESK_Z); g.add(dg); dg.add(makeDesk())
     const mk = () => { const o = makeBunny('chat', 0, { animal: t.animal, fur: t.fur }); o.rotation.y = Math.PI; o.position.y = -.1; return o }
     const home = mk(); g.add(home)
     const lobby = b.floors[1], visitor = lobby ? mk() : null
