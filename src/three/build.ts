@@ -23,6 +23,7 @@ export interface Nav {
   openChief(dept: string): void
   openMeeting(): void
   openSort(): void
+  openRole(dept: string, role: string): void
   lockNow(): void
 }
 
@@ -44,6 +45,8 @@ export interface Walk {
 /** 角色頭上的名牌（分類、PM、SA）和兩人中間的 💬；vm 由 buildLabels 填 */
 export interface RoleTag { key: string; o: THREE.Object3D; f: number; text: string; icon: string; aria: string; act?: () => void; tag: { el?: HTMLElement | null } }
 export interface TalkTag { key: string; o: THREE.Object3D; f: number; tag: { el?: HTMLElement | null } }
+/** 科室色牌牆上的任務清單 */
+export interface BoardTag { key: string; o: THREE.Object3D; f: number; title: string; rows: { who: string; title: string; status: string; st: string }[]; more: number }
 
 export interface Sign {
   o?: THREE.Object3D; f: number; text: string; sub?: string; go?: string; act?: () => void
@@ -64,6 +67,7 @@ export class Build {
   actors: Actor[] = []
   roles: RoleTag[] = []
   talks: TalkTag[] = []
+  boards: BoardTag[] = []
   /** 局長室的門：pivot 是門軸，target 是要轉到的角度（引擎每幀慢慢轉過去） */
   door: { pivot: THREE.Object3D; target: number } | null = null
 

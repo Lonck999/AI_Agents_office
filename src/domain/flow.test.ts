@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { along, legAt, legsTotal, openCards, sorterAlert, hasTeam, teamSize } from './flow'
+import { along, legAt, legsTotal, openCards, sorterAlert, hasTeam, teamSize, currentTask, roleIcon, wallTasks } from './flow'
 import { chairOut, legsFor, SEAT, ELEV, LOBBY_SPOT } from '../three/team'
-import type { Beat, Flow } from './types'
+import type { Beat, DevTask, Flow } from './types'
 
 const flow = (over: Partial<Flow>): Flow => ({ id: 'f', project: 'P', stage: 'sort', sort: { msgs: [] }, pm: { qa: [] }, sa: { qa: [], feedback: [], rev: 0 }, cards: [], beats: [], updatedAt: '', ...over })
 
@@ -35,7 +35,7 @@ describe('工作流程', () => {
     expect(legs.at(-2)).toMatchObject({ chair: 'out', path: [chairOut('pm')] })
     expect(legs.at(-1)).toMatchObject({ chair: 'move', path: [chairOut('pm'), SEAT.pm] })
     expect(chairOut('pm')[1]).toBeGreaterThan(SEAT.pm[1]) // 往後（+z）拉
-    expect(teamSize('工作')).toBe(3); expect(teamSize('家庭')).toBe(1)
+    expect(teamSize('工作')).toBe(7); expect(teamSize('家庭')).toBe(1)
   })
   it('同一排找人：站起來直接斜走過去，不先繞到隔間中間', () => {
     const talk = legsFor({ id: 'b', at: '', dept: '工作', actor: 'sa', kind: 'visit', target: 'pm' }).find(l => l.talk)!
@@ -54,5 +54,16 @@ describe('工作流程', () => {
     expect(sorterAlert([flow({ sort: { msgs: [], seen: true } })])).toBe(false)
     expect(sorterAlert([flow({ stage: 'pm-ask' })])).toBe(false)
     expect(hasTeam('工作')).toBe(true); expect(hasTeam('家庭')).toBe(false)
+  })
+  it('第 2 階段：頭上圖示和任務牆', () => {
+    const t = (id: string, role: 'db' | 'be' | 'fe', status: DevTask['status']): DevTask => ({ id, role, title: id, detail: '', status })
+    const f = flow({ dept: '工作', stage: 'dev', dev: { branch: 'feat/p', tasks: [t('a', 'db', 'done'), t('b', 'be', 'waiting'), t('c', 'be', 'todo'), t('d', 'fe', 'coding'), t('e', 'db', 'queued')] } })
+    expect(roleIcon([f], '工作', 'fe')).toBe('⌨️')
+    expect(roleIcon([f], '工作', 'be')).toBe('⏳') // 等別人的優先於待做
+    expect(roleIcon([f], '工作', 'db')).toBe('💤')
+    expect(roleIcon([f], '工作', 'pm')).toBe('')
+    expect(currentTask([f], '工作', 'be')?.task.id).toBe('b')
+    expect(wallTasks([f], '工作').map(x => x.id).at(-1)).toBe('a') // 做完的排最後
+    expect(wallTasks([{ ...f, stage: 'pr' }], '工作')).toEqual([])
   })
 })

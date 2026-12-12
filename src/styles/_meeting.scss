@@ -44,3 +44,16 @@
 .mermaid-fig{margin:0;overflow-x:auto;background:#fff;border-radius:8px;padding:6px}
 .mermaid-fig .mm svg{max-width:100%;height:auto}
 .mm-src{white-space:pre-wrap;font-size:12px}
+
+// 開發角色的視窗：現在的任務、改的檔案、測試結果
+.role-now{border:1.5px solid var(--line);border-radius:12px;padding:10px 12px;margin:8px 0}
+.role-now .detail{white-space:pre-wrap}
+.role-now .note{color:var(--pending)}
+.role-now .files{margin:4px 0;padding-left:18px}
+.role-now .out{max-height:180px;overflow:auto;font-size:12px;background:color-mix(in srgb,var(--line) 30%,transparent);padding:8px;border-radius:8px;white-space:pre-wrap}
+.role-tasks{list-style:none;padding:0;margin:4px 0;display:grid;gap:4px}
+.role-tasks small{color:var(--muted)}
+.role-now .st,.role-tasks .st{display:inline-block;font-size:11px;padding:0 7px;margin-right:6px;border-radius:9px;border:1px solid var(--line)}
+.st.coding,.st.checking{border-color:var(--pending);color:var(--pending)}
+.st.done{border-color:var(--done);color:var(--done)}
+.st.failed{border-color:#d9443a;color:#d9443a}

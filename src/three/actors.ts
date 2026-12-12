@@ -15,6 +15,8 @@ export interface Actor {
   beats: Beat[]
   /** 頭上的名牌（家裡、1F 各一個；el 由畫面回填，用來換圖示） */
   tags: { el?: HTMLElement | null }[]; alert: boolean
+  /** 坐在位子上時頭上的工作圖示（寫程式中 ⌨️、等別人 ⏳、排隊 💤） */
+  idle?: string
   /** 兩人中間的 💬 */
   talk: THREE.Object3D; talkTag: { el?: HTMLElement | null }
 }
@@ -39,7 +41,7 @@ function current(a: Actor, now: number) {
 const setTail = (o: THREE.Object3D, on: boolean) => { const t = o.userData.tail as THREE.Object3D | undefined; if (t) t.visible = on }
 const show = (el: HTMLElement | null | undefined, on: boolean) => { if (el) el.style.display = on ? '' : 'none' }
 function setIcon(a: Actor, ic: string) {
-  const t = ic || (a.alert ? '❗' : '')
+  const t = ic || (a.alert ? '❗' : a.idle || '')
   for (const tag of a.tags) {
     const el = tag.el?.querySelector('.ri') as HTMLElement | null
     if (el && el.textContent !== t) { el.textContent = t; el.style.display = t ? '' : 'none' }

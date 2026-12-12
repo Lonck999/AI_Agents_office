@@ -201,5 +201,17 @@ ul.chat{list-style:none;margin:8px 0 12px;padding:0;display:flex;flex-direction:
 .tag.role .ri,.tag.talk span{display:grid;place-items:center;min-width:30px;height:28px;padding:0 6px;font-size:16px;background:#fff;border:2px solid #2f2a24;border-radius:14px;position:relative;box-shadow:0 3px 8px rgba(0,0,0,.15);animation:pop .9s ease-in-out infinite alternate}
 .tag.role .ri::after,.tag.talk span::after{content:'';position:absolute;left:50%;bottom:-7px;width:10px;height:10px;background:#fff;border:2px solid #2f2a24;border-top:0;border-left:0;transform:translateX(-50%) rotate(45deg)}
 .tag.talk{pointer-events:none}
+// 科室電視牆上的任務清單
+.tag.board{pointer-events:none;width:300px;padding:8px 10px;background:rgba(20,28,34,.92);color:#e8f1f4;border-radius:6px;font-size:11px;line-height:1.35;box-shadow:0 4px 14px rgba(0,0,0,.25)}
+.tag.board .bt{font-weight:700;font-size:12px;margin-bottom:4px;color:#9fd3e6}
+.tag.board ol{list-style:none;margin:0;padding:0;display:grid;gap:2px}
+.tag.board li{display:grid;grid-template-columns:3.6em 1fr auto;gap:6px;align-items:center}
+.tag.board li .tt{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tag.board li .st{font-size:10px;padding:0 5px;border-radius:8px;background:#3a4a54}
+.tag.board li.coding .st,.tag.board li.checking .st{background:#2f6f8f}
+.tag.board li.waiting .st{background:#8a6d2a}
+.tag.board li.done{opacity:.55}.tag.board li.done .st{background:#2f6b47}
+.tag.board li.failed .st{background:#8f2b25}
+.tag.board .more{margin-top:3px;color:#9fb3bb}
 @keyframes pop{from{transform:translateY(0)}to{transform:translateY(-3px)}}
 @media (prefers-reduced-motion:reduce){.tag.role .ri,.tag.talk span{animation:none}}

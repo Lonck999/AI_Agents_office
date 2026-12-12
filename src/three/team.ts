@@ -4,21 +4,22 @@ import { type Leg, type Pt } from '../domain/flow'
 import type { Beat, FlowRole } from '../domain/types'
 
 export const POD_W = 7.8, POD_D = 6.6 // 一座隔間的大小（跟承辦人的一樣）
-/** 有團隊的科室：前排是團隊隔間（企劃座：PM、SA，之後的設計、QA 也坐這），承辦人只排後排 */
+/** 有團隊的科室：前排是團隊隔間——企劃座（PM、SA、設計，之後的 QA）和開發座（資料庫、後端、前端）；承辦人只排後排 */
 export const TEAM_POD: Pt = [-2, 3.8]
+export const DEV_POD: Pt = [7.4, 3.8]
 export const STAFF_ROW_Z = -5.0 // 有團隊時，承辦人隔間的中心 z（後排）
 /** 隔間裡 4 個座位的桌子相對位置（跟承辦人一樣：後排兩張、前排兩張），角色坐在桌子 +z 1.05 */
 export const DESK_OFF: Pt[] = [[-1.9, -1.7], [1.9, -1.7], [-1.9, 1.5], [1.9, 1.5]]
-export const SEAT_SLOT: Record<FlowRole, number> = { pm: 0, sa: 1 }
+export const SEAT_SLOT: Record<FlowRole, number> = { pm: 0, sa: 1, design: 2, db: 0, be: 1, fe: 2 }
+export const POD_OF: Record<FlowRole, Pt> = { pm: TEAM_POD, sa: TEAM_POD, design: TEAM_POD, db: DEV_POD, be: DEV_POD, fe: DEV_POD }
 const seatAt = (pod: Pt, k: number): Pt => [pod[0] + DESK_OFF[k][0], pod[1] + DESK_OFF[k][1] + 1.05]
 /** 角色坐的位置（面向 -z） */
-export const SEAT: Record<FlowRole, Pt> = { pm: seatAt(TEAM_POD, SEAT_SLOT.pm), sa: seatAt(TEAM_POD, SEAT_SLOT.sa) }
-const POD_OF: Record<FlowRole, Pt> = { pm: TEAM_POD, sa: TEAM_POD }
+export const SEAT = Object.fromEntries((Object.keys(SEAT_SLOT) as FlowRole[]).map(r => [r, seatAt(POD_OF[r], SEAT_SLOT[r])])) as Record<FlowRole, Pt>
 
 const AISLE = TEAM_POD[1] + POD_D / 2 + 1.1 // 隔間門外的走道
 export const ELEV: Pt = [15, -5.6] // 每層的電梯口
 /** 1F：電梯口 → 交流區佈告欄前（PM、SA 站的位置錯開） */
-export const LOBBY_SPOT: Record<FlowRole, Pt> = { pm: [-2.2, -5.0], sa: [-2.2, -7.3] }
+export const LOBBY_SPOT: Record<FlowRole, Pt> = { pm: [-2.2, -5.0], sa: [-2.2, -7.3], design: [-.9, -4.4], db: [-.9, -6.2], be: [-.9, -8.0], fe: [-.9, -9.8] }
 const lobbyPath = (r: FlowRole): Pt[] => [ELEV, [13, -1.3], [-1.2, -1.3], LOBBY_SPOT[r]]
 /** 1F 佈告欄旁的分類角色（企鵝） */
 export const SORTER: Pt = [-2.5, -9.4]

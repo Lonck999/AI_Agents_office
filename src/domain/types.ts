@@ -77,8 +77,24 @@ export type FlowStage =
   | 'sa-ask' // SA 有疑問，PM 在交流區問局長
   | 'review' // 架構好了，等局長同意
   | 'approved' // 局長同意架構（第 2 階段從這裡接）
+  | 'dev' // 第 2 階段：設計、訂規格、寫程式、自我檢查
+  | 'pr-ask' // 寫完了，等局長同意 push 並開 PR
+  | 'pr' // PR 開好了，交給科長
   | 'no-team' // 分到的科室還沒有團隊
-export type FlowRole = 'pm' | 'sa'
+export type FlowRole = 'pm' | 'sa' | 'design' | 'db' | 'be' | 'fe'
+/** 第 2 階段寫程式的角色 */
+export type DevRole = 'design' | 'db' | 'be' | 'fe'
+export type DevStatus = 'todo' | 'queued' | 'coding' | 'waiting' | 'checking' | 'done' | 'failed'
+/** SA 拆出來的一件工作 */
+export interface DevTask {
+  id: string; role: DevRole; title: string; detail: string
+  status: DevStatus
+  /** 等誰做完才能串接 */
+  waitFor?: DevRole
+  /** 最近改了哪些檔案、測試結果（點角色看） */
+  files?: string[]; test?: { ok: boolean; out: string; at: string }
+  tries?: number; note?: string; startedAt?: string; doneAt?: string
+}
 export interface FlowCard {
   id: string; flowId: string; dept: string; from: FlowRole
   kind: 'question' | 'approval'
@@ -99,6 +115,8 @@ export interface Flow {
   sort: { msgs: { who: 'ai' | 'me'; text: string }[]; seen?: boolean; proposal?: { dept: string; isNew: boolean; reason: string; repoName: string } }
   pm: { qa: { q: string; a: string }[]; requirements?: string }
   sa: { qa: { q: string; a: string }[]; feedback: string[]; rev: number; plan?: { stack: string; summary: string; arch: string; flow: string } }
+  /** 第 2 階段：整合分支和任務 */
+  dev?: { branch: string; tasks: DevTask[]; spec?: boolean; design?: 'todo' | 'review' | 'approved'; pr?: string }
   cards: FlowCard[]
   beats: Beat[]
   busy?: string // 後端正在做什麼（給畫面顯示「SA 規劃中…」）

@@ -2,10 +2,10 @@
 import * as THREE from 'three'
 import { SOFT, animalOf, waitH } from '../../domain/rules'
 import { chiefCounts } from '../../domain/chief'
-import { hasTeam, ROLE_NAME, teamSize } from '../../domain/flow'
+import { DEV_STATUS, hasTeam, ROLE_NAME, roleIcon, teamSize, wallTasks } from '../../domain/flow'
 import type { FlowRole } from '../../domain/types'
 import type { Actor } from '../actors'
-import { DESK_OFF, POD_D, POD_W, SEAT, SEAT_SLOT, STAFF_ROW_Z, TEAM_POD } from '../team'
+import { DESK_OFF, DEV_POD, POD_D, POD_OF, POD_W, SEAT, SEAT_SLOT, STAFF_ROW_Z, TEAM_POD } from '../team'
 import { isLocal } from '../../composables/useLocal'
 import type { Build } from '../build'
 import { BD, BW, C, CLEAR, FROST, blend, cyl, emi, mat, put, rbox } from '../kit'
@@ -40,7 +40,8 @@ export function floorDept(b: Build, g: THREE.Group, f: number, r: DeptRoom, i: n
   }
   if (!n && !withTeam) { plant(g, -2, 0, 1.3); plant(g, -8, -4, 1); plant(g, 4, 4, 1) } // 空樓層才擺；有團隊就不擺
   // 科室門面：色牌牆、白板、茶水間
-  put(g, rbox(6, 2.2, .12, mat(blend(r.color, 0xffffff, .15), .6)), -2, 2.2, -11.5)
+  if (withTeam) taskWall(b, g, f, r.name)
+  else put(g, rbox(6, 2.2, .12, mat(blend(r.color, 0xffffff, .15), .6)), -2, 2.2, -11.5)
   put(g, rbox(.1, 1.8, 3.6, mat(C.CHAR, .4)), -17.4, 2, 0); put(g, rbox(.02, 1.6, 3.4, emi(0xbcd3dc, .25), false), -17.34, 2, 0)
   put(g, rbox(1, 1, 6, mat(C.WHITE, .4)), 17.3, .5, 3.5); put(g, rbox(1.1, .08, 6.1, mat(C.MARBLE, .3)), 17.3, 1.03, 3.5)
   put(g, cyl(.25, .25, .6, 12, mat(0x9ec7d6, .2)), 17.3, 1.37, 1.6)
@@ -77,30 +78,42 @@ function chief(b: Build, g: THREE.Group, f: number, dept: string) {
   b.signAt(g, X - .6, 3.3, 0, { f, text: `${dept}科長`, sub, act })
 }
 
-/** 科室團隊（目前只有工作科）：坐在前排的 4 人玻璃隔間（PM 柴犬、SA 貓咪，另兩個位子留給之後的角色）；走路、下樓由 actors.ts 每幀處理 */
-const TEAM: { role: FlowRole; animal: string; fur?: number }[] = [{ role: 'pm', animal: 'shiba' }, { role: 'sa', animal: 'cat' }]
+/**
+ * 科室團隊（目前只有工作科）：前排兩座 4 人玻璃隔間——
+ *   企劃座：PM（柴犬）、SA（貓咪）、設計（狐狸，貝雷帽），空位留給之後的 QA
+ *   開發座：資料庫、後端、前端（兔子，用毛色和配件區分）
+ * 走路、下樓、頭上圖示由 actors.ts 每幀處理
+ */
+const TEAM: { role: FlowRole; animal: string; kind?: string; fur?: number; beret?: number; scarf?: number }[] = [
+  { role: 'pm', animal: 'shiba' }, { role: 'sa', animal: 'cat' }, { role: 'design', animal: 'fox', beret: 0x8f2b3a },
+  { role: 'db', animal: 'bunny', fur: 0xb9b2a6, scarf: 0x3f6fb5 }, { role: 'be', animal: 'bunny', kind: 'codex', fur: 0xf3c48f },
+  { role: 'fe', animal: 'bunny', kind: 'code', fur: 0xf7efe4 },
+]
+const DEV_ROLES = new Set<FlowRole>(['design', 'db', 'be', 'fe'])
 function team(b: Build, g: THREE.Group, f: number, dept: string, glass: THREE.Material, color: number) {
   const { S, nav } = b
-  const [px, pz] = TEAM_POD
-  rug(g, px, pz, POD_W - .2, POD_D - .2, blend(color, 0xf1ede6, .55), .01)
-  b.glassRoom(g, f, px, pz, POD_W, POD_D, 2.7, glass, 1.6, 's')
-  // 有角色的位子：椅子另外放（起身時會拉開）；空位：桌椅一組
-  const taken = new Set(TEAM.map(t => SEAT_SLOT[t.role]))
-  DESK_OFF.forEach(([dx, dz], k) => { const dg = new THREE.Group(); dg.position.set(px + dx, 0, pz + dz); g.add(dg); dg.add(makeDesk(!taken.has(k))) })
+  for (const pod of [TEAM_POD, DEV_POD]) {
+    const [px, pz] = pod
+    rug(g, px, pz, POD_W - .2, POD_D - .2, blend(color, 0xf1ede6, .55), .01)
+    b.glassRoom(g, f, px, pz, POD_W, POD_D, 2.7, glass, 1.6, 's')
+    // 有角色的位子：椅子另外放（起身時會拉開）；空位：桌椅一組
+    const taken = new Set(TEAM.filter(t => POD_OF[t.role] === pod).map(t => SEAT_SLOT[t.role]))
+    DESK_OFF.forEach(([dx, dz], k) => { const dg = new THREE.Group(); dg.position.set(px + dx, 0, pz + dz); g.add(dg); dg.add(makeDesk(!taken.has(k))) })
+  }
   const flows = S.flows.filter(x => x.dept === dept)
   const waiting = flows.some(x => x.cards.some(c => c.status === 'open'))
   for (const t of TEAM) {
-    const mk = () => { const o = makeBunny('chat', 0, { animal: t.animal, fur: t.fur }); o.rotation.y = Math.PI; o.position.y = -.1; return o }
+    const mk = () => { const o = makeBunny(t.kind || 'chat', 0, { animal: t.animal, fur: t.fur, beret: t.beret, scarf: t.scarf }); o.rotation.y = Math.PI; o.position.y = -.1; return o }
     const home = mk(); g.add(home)
     const [sx, sz] = SEAT[t.role], chair = put(g, makeChair(), sx, 0, sz)
     const lobby = b.floors[1], visitor = lobby ? mk() : null
     if (visitor) { visitor.visible = false; lobby.add(visitor) }
-    const act = () => nav.openLounge()
+    const act = DEV_ROLES.has(t.role) ? () => nav.openRole(dept, t.role) : () => nav.openLounge()
     const talk = b.anchorAt(g, 0, 2.7, 0)
     const a: Actor = {
       role: t.role, dept, home, visitor, homeRot: Math.PI, homeY: -.1, chair,
       beats: flows.flatMap(x => x.beats.filter(y => y.actor === t.role)).sort((p, q) => p.at.localeCompare(q.at)),
-      tags: [], alert: t.role === 'pm' && waiting, talk, talkTag: {},
+      tags: [], alert: t.role === 'pm' && waiting, idle: roleIcon(S.flows, dept, t.role), talk, talkTag: {},
     }
     const name = `${dept}科 ${ROLE_NAME[t.role]}`
     const homeTag = { key: `r:${dept}:${t.role}`, o: home, f, text: ROLE_NAME[t.role], icon: '', aria: name, act, tag: {} }
@@ -111,4 +124,18 @@ function team(b: Build, g: THREE.Group, f: number, dept: string, glass: THREE.Ma
     if (visitor) b.objs.push({ b: visitor, f: 1, phase: 0, act })
     b.actors.push(a)
   }
+}
+
+/** 色牌牆變成電視牆：黑框＋螢幕，上面列出 SA 拆的任務（誰、什麼、狀態） */
+const WALL_ROWS = 6
+function taskWall(b: Build, g: THREE.Group, f: number, dept: string) {
+  put(g, rbox(6.2, 2.4, .14, mat(0x1d1f22, .4)), -2, 2.2, -11.5)
+  put(g, rbox(5.9, 2.1, .02, emi(0x24313a, .5), false), -2, 2.2, -11.42)
+  const list = wallTasks(b.S.flows, dept)
+  const rows = list.slice(0, WALL_ROWS).map(t => ({ who: ROLE_NAME[t.role], title: t.title, status: DEV_STATUS[t.status], st: t.status }))
+  b.boards.push({
+    key: 'w:' + dept, o: b.anchorAt(g, -2, 2.25, -11.3), f, more: Math.max(0, list.length - WALL_ROWS),
+    title: rows.length ? `任務牆・${list.filter(t => t.status === 'done').length}/${list.length} 完成` : '任務牆・還沒有任務',
+    rows,
+  })
 }

@@ -1,12 +1,12 @@
 // 工作流程的共用規則（純函式）：角色名稱、要局長處理的卡片、動畫的時間軸
-import type { Beat, Flow, FlowCard, FlowRole } from './types'
+import type { Beat, DevStatus, DevTask, Flow, FlowCard, FlowRole } from './types'
 
-export const ROLE_NAME: Record<FlowRole | 'sorter' | 'chief', string> = { sorter: '分類', pm: 'PM', sa: 'SA', chief: '科長' }
+export const ROLE_NAME: Record<FlowRole | 'sorter' | 'chief', string> = { sorter: '分類', pm: 'PM', sa: 'SA', design: '設計', db: '資料庫', be: '後端', fe: '前端', chief: '科長' }
 /** 目前只有工作科有 PM、SA（其他科室的團隊之後再定） */
 export const TEAM_DEPTS = ['工作']
 export const hasTeam = (dept: string | undefined) => !!dept && TEAM_DEPTS.includes(dept)
 /** 科室固定的團隊角色（不含科長） */
-export const TEAM_ROLES = ['pm', 'sa'] as const
+export const TEAM_ROLES: readonly FlowRole[] = ['pm', 'sa', 'design', 'db', 'be', 'fe']
 /** 本機版每層固定的 AI 角色數：科長＋團隊 */
 export const teamSize = (dept: string) => 1 + (hasTeam(dept) ? TEAM_ROLES.length : 0)
 
@@ -22,7 +22,8 @@ export const sortingFlow = (flows: Flow[]) => flows.find(f => f.stage === 'sort'
 
 export const STAGE_TEXT: Record<Flow['stage'], string> = {
   sort: '分類中', repo: '等你確認科室和 repo', creating: '建 repo 中', 'pm-ask': 'PM 在問需求', 'sa-plan': 'SA 規劃中',
-  'sa-ask': 'SA 有疑問，PM 在問你', review: '架構等你確認', approved: '架構已同意（等第 2 階段）', 'no-team': '這個科室還沒有團隊',
+  'sa-ask': 'SA 有疑問，PM 在問你', review: '架構等你確認', approved: '架構已同意，準備開工', 'no-team': '這個科室還沒有團隊',
+  dev: '開發中', 'pr-ask': '寫完了，等你同意 push 並開 PR', pr: 'PR 已開，交給科長',
 }
 
 // ---------- 動畫時間軸：同一個 beat 不管畫面重蓋幾次，位置都只看「開始後過了幾秒」 ----------
@@ -65,3 +66,25 @@ export function legAt(legs: Leg[], sec: number) {
 }
 export const legsTotal = (legs: Leg[]) => legs.reduce((n, L) => n + len(L.path) / (L.speed || SPEED) + L.wait, 0)
 export const beatAge = (b: Beat, now = Date.now()) => now - Date.parse(b.at)
+
+// ---------- 第 2 階段：任務牆、頭上圖示 ----------
+export const DEV_STATUS: Record<DevStatus, string> = { todo: '待做', queued: '排隊', coding: '寫程式中', waiting: '等別人', checking: '自我檢查', done: '完成', failed: '卡住了' }
+/** 頭上圖示：寫程式中（含自我檢查）⌨️、等別人串接 ⏳、排隊 💤 */
+export const DEV_ICON: Partial<Record<DevStatus, string>> = { coding: '⌨️', checking: '⌨️', waiting: '⏳', queued: '💤' }
+/** 這個角色現在手上的任務（正在做的優先，其次等待／排隊，再來待做） */
+export function currentTask(flows: Flow[], dept: string, role: FlowRole): { flow: Flow; task: DevTask } | null {
+  const order: DevStatus[] = ['coding', 'checking', 'waiting', 'queued', 'failed', 'todo']
+  for (const st of order) for (const f of flows) {
+    if (f.dept !== dept || !f.dev) continue
+    const t = f.dev.tasks.find(x => x.role === role && x.status === st)
+    if (t) return { flow: f, task: t }
+  }
+  return null
+}
+export const roleIcon = (flows: Flow[], dept: string, role: FlowRole) => { const c = currentTask(flows, dept, role); return c ? DEV_ICON[c.task.status] || '' : '' }
+/** 任務牆：進行中專案的所有任務（做完的排後面） */
+export function wallTasks(flows: Flow[], dept: string) {
+  const rank = (s: DevStatus) => (s === 'done' ? 2 : s === 'todo' ? 1 : 0)
+  return flows.filter(f => f.dept === dept && f.dev && f.stage !== 'pr').flatMap(f => f.dev!.tasks.map(t => ({ project: f.project, ...t })))
+    .sort((a, b) => rank(a.status) - rank(b.status))
+}

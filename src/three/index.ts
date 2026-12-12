@@ -39,6 +39,7 @@ export interface OfficeApi {
   openChief(dept: string): void
   openMeeting(): void
   openSort(): void
+  openRole(dept: string, role: string): void
   openGuide(): void
   openGate(): void
   openFloor(): void
@@ -60,7 +61,7 @@ export function mountOffice({ stage, store: S }: { stage: HTMLElement; store: St
   const placer = new LabelPlacer()
 
   /* ---------- 蓋大樓 ---------- */
-  const nav: Nav = { go, openLounge: () => openLounge(), openBoard, openMine, openSend, openWall, openGate, lockNow, openArchive, openChief, openMeeting, openSort }
+  const nav: Nav = { go, openLounge: () => openLounge(), openBoard, openMine, openSend, openWall, openGate, lockNow, openArchive, openChief, openMeeting, openSort, openRole }
 
   function clearWorld() {
     rig.world.traverse(o => { if (o instanceof THREE.Mesh) o.geometry.dispose() }) // 材質有快取共用，不丟
@@ -139,6 +140,8 @@ export function mountOffice({ stage, store: S }: { stage: HTMLElement; store: St
   function openBoard() { openSheet('board') }
   /** 會議室：局務會議的紀錄 */
   function openSort() { go('tea'); openSheet('sort') }
+  /** 開發角色：看他現在的任務、改了哪些檔案、測試結果 */
+  function openRole(dept: string, role: string) { openSheet('role', { dept, role }) }
   function openMeeting() { go('partners'); openSheet('meeting') }
   /** 科長（本機版）：局長才看得到，鎖著要先刷卡 */
   function openChief(dept: string) {
@@ -209,7 +212,7 @@ export function mountOffice({ stage, store: S }: { stage: HTMLElement; store: St
 
   return {
     go, turn: d => { rig.yawT += d }, openDesk, cycleSound: () => snd.cycle(), close, toast, play: k => snd.play(k),
-    openItem, openLounge, openBoard, openMine, openSend, openWall, openArchive, openChief, openMeeting, openSort, openGuide, openGate, openFloor, setPreview, lockNow,
+    openItem, openLounge, openBoard, openMine, openSend, openWall, openArchive, openChief, openMeeting, openSort, openRole, openGuide, openGate, openFloor, setPreview, lockNow,
     dispose() {
       cancelAnimationFrame(raf); clearTimeout(rt); stopWatch(); unbind(); snd.dispose()
       removeEventListener('resize', onResize)

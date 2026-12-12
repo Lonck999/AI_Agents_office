@@ -46,6 +46,15 @@ defineProps<{ l: LabelVM }>()
   <!-- 兩人講話時中間的 💬 -->
   <div v-else-if="l.type === 'talk'" class="tag talk" style="display: none" aria-hidden="true"><span>💬</span></div>
 
+  <!-- 科室色牌牆上的任務清單 -->
+  <div v-else-if="l.type === 'board'" class="tag board" role="region" :aria-label="l.aria">
+    <div class="bt">{{ l.title }}</div>
+    <ol>
+      <li v-for="(r, i) in l.rows" :key="i" :class="r.st"><b>{{ r.who }}</b><span class="tt">{{ r.title }}</span><span class="st">{{ r.status }}</span></li>
+    </ol>
+    <div v-if="l.more" class="more">還有 {{ l.more }} 件</div>
+  </div>
+
   <!-- 局長室門禁 -->
   <button v-else-if="l.type === 'door'" class="tag door" :class="l.state" type="button" :aria-label="l.aria" @click="l.act()">
     <div class="badge"><span class="nm">{{ l.text }}</span></div>

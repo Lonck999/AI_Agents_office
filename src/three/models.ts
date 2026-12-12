@@ -4,7 +4,7 @@ import { C, FH, ball, cyl, emi, mat, put, rbox, rnd } from './kit'
 
 export const PALETTE = [0xd9733b, 0x3f6fb5, 0x2f8a74, 0x8a5cc2] // 成員代表色
 
-export interface BunnyOpts { animal?: string; shade?: number; fur?: number; tie?: boolean }
+export interface BunnyOpts { animal?: string; shade?: number; fur?: number; tie?: boolean; beret?: number; scarf?: number }
 export interface BunnyData { head: THREE.Mesh; arm: THREE.Group; y0?: number; /** 尾巴（坐在椅子上時藏起來，免得穿過椅背） */ tail?: THREE.Object3D }
 export type Bunny = THREE.Group & { userData: BunnyData }
 
@@ -14,7 +14,7 @@ const KIND_FUR: Record<string, number[]> = {
 // 員工動物：依案件 id 雜湊決定（domain/rules animalOf），這裡只管長相
 const ANIMAL_FUR: Record<string, number[]> = {
   bear: [0xb98a5e, 0xc99d6f, 0xe8e2d6], bunny: [0xf7efe4, 0xf3c48f, 0xe6d3bd], shiba: [0xd9894a, 0xc97a3c, 0xe3a066],
-  cat: [0xf0a85a, 0x55514d, 0xd8d2c8], penguin: [0x33393d, 0x2b3135, 0x3b4247],
+  cat: [0xf0a85a, 0x55514d, 0xd8d2c8], penguin: [0x33393d, 0x2b3135, 0x3b4247], fox: [0xe07a3a, 0xd46c2c],
 }
 function cone(r: number, h: number, m: THREE.Material) {
   const c = new THREE.Mesh(new THREE.ConeGeometry(r, h, 4), m)
@@ -52,6 +52,12 @@ export function makeBunny(kind: string, i: number, opt: BunnyOpts = {}): Bunny {
     put(g, rbox(.12, .08, .04, mat(0xe48a9a)), 0, 1.98, .47)
     ;[-1, 1].forEach(sd => [1.96, 1.9].forEach(y => { const w = put(g, rbox(.32, .02, .02, dark, false), sd * .4, y, .47); w.rotation.z = sd * (y > 1.93 ? .1 : -.1) }))
     tail = put(g, rbox(.1, .8, .1, fur), .3, 1.3, -.5); tail.rotation.z = -.5
+  } else if (an === 'fox') {
+    ;[-.33, .33].forEach((x, k) => { const e = put(g, cone(.2, .42, fur), x, 2.66, 0); e.rotation.z = k ? -.14 : .14; put(g, cone(.08, .16, dark), x, 2.84, 0) })
+    put(g, rbox(.66, .32, .14, white), 0, 1.86, .46); put(g, rbox(.14, .1, .04, dark), 0, 1.98, .55)
+    put(g, rbox(.5, .55, .06, white), 0, 1.25, .41)
+    tail = new THREE.Group(); put(tail, rbox(.34, .34, .7, fur), 0, 0, 0); put(tail, rbox(.36, .36, .2, white), 0, 0, -.42)
+    put(g, tail, .15, 1.0, -.6); tail.rotation.x = -.5
   } else if (an === 'penguin') {
     put(g, rbox(.62, .78, .06, white), 0, 1.22, .41); put(g, rbox(.8, .5, .06, white), 0, 2.0, .44)
     put(g, rbox(.22, .12, .2, mat(0xf2a93b)), 0, 1.92, .56)
@@ -61,6 +67,8 @@ export function makeBunny(kind: string, i: number, opt: BunnyOpts = {}): Bunny {
   if (an !== 'penguin') [-.38, .38].forEach(x => put(g, rbox(.14, .07, .02, mat(0xf28f8f)), x, 1.97, .46))
   if (kind === 'code') put(g, rbox(1.12, .08, .1, dark), 0, 2.5, 0)
   if (kind === 'codex') put(g, rbox(.78, .12, .04, dark), 0, 2.12, .5)
+  if (opt.beret != null) { const b = put(g, cyl(.5, .52, .14, 14, mat(opt.beret, .8)), -.08, 2.52, 0); b.rotation.z = .16; put(g, rbox(.06, .1, .06, mat(opt.beret, .8)), -.05, 2.63, 0) }
+  if (opt.scarf != null) put(g, rbox(.96, .16, .86, mat(opt.scarf, .8)), 0, 1.68, 0)
   if (opt.tie) { put(g, rbox(.16, .5, .04, mat(0x8f2b25)), 0, 1.38, .42); put(g, rbox(.3, .08, .04, mat(0xffffff)), 0, 1.66, .42) }
   const arm = new THREE.Group(); put(arm, rbox(.2, .8, .2, fur), 0, .4, 0)
   arm.position.set(.55, 1.55, 0); arm.visible = false; g.add(arm) // 等太久會舉手

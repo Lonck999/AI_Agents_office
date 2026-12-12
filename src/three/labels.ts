@@ -69,6 +69,10 @@ export function buildLabels(b: Build, room: string, vf: number, act: LabelAction
     const vm: LabelVM = { key: r.key, type: 'role', act: r.act || (() => {}), aria: r.aria, text: r.text, icon: r.icon }
     add(vm, r.o, 2.5); bindEl(r.tag, vm)
   })
+  b.boards.forEach(t => {
+    if (t.f !== vf) return
+    add({ key: t.key, type: 'board', act: () => {}, aria: t.title, title: t.title, rows: t.rows, more: t.more }, t.o, 0)
+  })
   b.talks.forEach(t => {
     if (t.f !== vf) return
     const vm: LabelVM = { key: t.key, type: 'talk', act: () => {} }
@@ -103,7 +107,7 @@ const MOVES: [number, number][] = (() => {
   return out.sort((a, b) => Math.abs(a[0]) * 1.4 + Math.abs(a[1]) - (Math.abs(b[0]) * 1.4 + Math.abs(b[1])))
 })()
 // 招牌、門禁先擺（固定在原位附近），再來承辦人，最後才是對話泡泡
-const RANK: Record<string, number> = { door: 0, sign: 1, role: 2, desk: 2, talk: 3, bubble: 3 }
+const RANK: Record<string, number> = { door: 0, board: 0, sign: 1, role: 2, desk: 2, talk: 3, bubble: 3 }
 
 /** 讓 actors.ts 拿到畫面回填的 DOM（vm 每次重蓋都換新） */
 function bindEl(tag: { el?: HTMLElement | null }, vm: LabelVM) { Object.defineProperty(tag, 'el', { configurable: true, get: () => vm.el }) }
