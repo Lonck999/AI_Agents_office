@@ -37,6 +37,11 @@ describe('工作流程', () => {
     expect(chairOut('pm')[1]).toBeGreaterThan(SEAT.pm[1]) // 往後（+z）拉
     expect(teamSize('工作')).toBe(3); expect(teamSize('家庭')).toBe(1)
   })
+  it('同一排找人：站起來直接斜走過去，不先繞到隔間中間', () => {
+    const talk = legsFor({ id: 'b', at: '', dept: '工作', actor: 'sa', kind: 'visit', target: 'pm' }).find(l => l.talk)!
+    expect(talk.path).toHaveLength(2)
+    expect(talk.path[0]).toEqual(SEAT.sa)
+  })
   it('SA 有疑問去找 PM：先冒問號再走過去講話', () => {
     const legs = legsFor({ id: 'b', at: '', dept: '工作', actor: 'sa', kind: 'visit', target: 'pm', ask: true })
     expect(legs[0].path).toEqual([SEAT.sa])

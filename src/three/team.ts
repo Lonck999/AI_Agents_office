@@ -48,7 +48,11 @@ function route(from: FlowRole, to: FlowRole): Pt[] {
   const a = out(from), pa = POD_OF[from], pb = POD_OF[to]
   // 站在對方桌子旁邊、兩張桌子中間的走道（從隔間中間直直走進去）
   const b: Pt[] = [[pb[0], pb[1] + .3], [pb[0], pb[1] + DESK_OFF[SEAT_SLOT[to]][1] + .3]]
-  if (pa === pb) return [a[0], a[1], b[1]] // 同一座：橫走到兩張桌子中間，直接走過去，不繞到隔間中間
+  if (pa === pb && DESK_OFF[SEAT_SLOT[from]][1] === DESK_OFF[SEAT_SLOT[to]][1]) {
+    // 同一座同一排：中間沒東西擋，直接斜走到對方桌子旁邊（停在桌子後緣一點，不擦到自己的桌角）
+    return [a[0], [b[1][0], b[1][1] + .2]]
+  }
+  if (pa === pb) return [a[0], a[1], b[1]] // 同一座不同排：橫走到兩張桌子中間的空隙再過去
   return [...a, [pa[0], AISLE], [pb[0], AISLE], ...b]
 }
 const toElev = (r: FlowRole): Pt[] => [...out(r), [POD_OF[r][0], AISLE], [14, AISLE], ELEV]
