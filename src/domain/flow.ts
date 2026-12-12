@@ -5,6 +5,10 @@ export const ROLE_NAME: Record<FlowRole | 'sorter' | 'chief', string> = { sorter
 /** 目前只有工作科有 PM、SA（其他科室的團隊之後再定） */
 export const TEAM_DEPTS = ['工作']
 export const hasTeam = (dept: string | undefined) => !!dept && TEAM_DEPTS.includes(dept)
+/** 科室固定的團隊角色（不含科長） */
+export const TEAM_ROLES = ['pm', 'sa'] as const
+/** 本機版每層固定的 AI 角色數：科長＋團隊 */
+export const teamSize = (dept: string) => 1 + (hasTeam(dept) ? TEAM_ROLES.length : 0)
 
 /** 交流區最上面的卡片：還沒回的在前面（舊的先） */
 export function openCards(flows: Flow[]): FlowCard[] {
@@ -23,7 +27,11 @@ export const STAGE_TEXT: Record<Flow['stage'], string> = {
 
 // ---------- 動畫時間軸：同一個 beat 不管畫面重蓋幾次，位置都只看「開始後過了幾秒」 ----------
 export type Pt = [number, number]
-export interface Leg { path: Pt[]; wait: number; floor: 'home' | 'lobby'; talk?: boolean }
+/**
+ * 一段行程。speed：這段的速度（預設 SPEED）；chair：椅子在哪——'move' 跟著身體（坐著連人帶椅滑）、
+ * 'out' 停在拉開的位置（人站起來了），沒寫就在原位
+ */
+export interface Leg { path: Pt[]; wait: number; floor: 'home' | 'lobby'; talk?: boolean; speed?: number; chair?: 'move' | 'out' }
 export const SPEED = 1.6 // 每秒幾格
 export const BEAT_MAX_AGE = 120e3 // 太舊的 beat（例如重新整理之前的）就不播
 
@@ -47,13 +55,13 @@ export function along(p: Pt[], d: number): { x: number; z: number; rot: number }
 export function legAt(legs: Leg[], sec: number) {
   let t = sec
   for (let i = 0; i < legs.length; i++) {
-    const L = legs[i], walk = len(L.path) / SPEED
-    if (t < walk) return { i, leg: L, walking: true, ...along(L.path, t * SPEED) }
+    const L = legs[i], v = L.speed || SPEED, walk = len(L.path) / v
+    if (t < walk) return { i, leg: L, walking: true, ...along(L.path, t * v) }
     t -= walk
     if (t < L.wait) { const end = along(L.path, len(L.path)); return { i, leg: L, walking: false, ...end } }
     t -= L.wait
   }
   return null
 }
-export const legsTotal = (legs: Leg[]) => legs.reduce((n, L) => n + len(L.path) / SPEED + L.wait, 0)
+export const legsTotal = (legs: Leg[]) => legs.reduce((n, L) => n + len(L.path) / (L.speed || SPEED) + L.wait, 0)
 export const beatAge = (b: Beat, now = Date.now()) => now - Date.parse(b.at)

@@ -3,13 +3,15 @@
 import * as THREE from 'three'
 import { BEAT_MAX_AGE, legAt, legsTotal, type Leg } from '../domain/flow'
 import type { Beat, FlowRole } from '../domain/types'
-import { legsFor, SEAT } from './team'
+import { chairOut, legsFor, SEAT } from './team'
 
 export interface Actor {
   role: FlowRole; dept: string
   home: THREE.Object3D // 在自己樓層的身體
   visitor: THREE.Object3D | null // 下樓到 1F 時的身體（同一隻，另一層）
   homeRot: number; homeY: number
+  /** 自己的椅子（起身時拉開、坐下時推回） */
+  chair: THREE.Object3D | null
   beats: Beat[]
   /** 頭上的名牌（家裡、1F 各一個；el 由畫面回填，用來換圖示） */
   tags: { el?: HTMLElement | null }[]; alert: boolean
@@ -50,6 +52,7 @@ export function stepActors(list: Actor[], now: number, t: number) {
       h.visible = true; if (v) v.visible = false
       const [x, z] = SEAT[a.role]
       h.position.set(x, a.homeY + Math.sin(t * 1.5 + x) * .03, z); h.rotation.y = a.homeRot; h.rotation.z = 0
+      a.chair?.position.set(x, 0, z)
       setIcon(a, ''); show(a.talkTag.el, false); continue
     }
     const p = legAt(legs(cur.b), cur.sec)
@@ -57,8 +60,16 @@ export function stepActors(list: Actor[], now: number, t: number) {
     const inLobby = p.leg.floor === 'lobby'
     h.visible = !inLobby; if (v) v.visible = inLobby
     const body = inLobby && v ? v : h
-    body.position.set(p.x, a.homeY + (p.walking ? Math.abs(Math.sin(t * 9)) * .08 : 0), p.z)
-    if (p.walking) { body.rotation.y = p.rot; body.rotation.z = Math.sin(t * 9) * .05 }
+    // 椅子：坐著滑動時跟著身體、站起來後停在拉開的位置、其他時候在原位
+    const [sx, sz] = SEAT[a.role], [ox, oz] = chairOut(a.role)
+    if (p.leg.chair === 'move') a.chair?.position.set(p.x, 0, p.z)
+    else if (p.leg.chair === 'out') a.chair?.position.set(ox, 0, oz)
+    else a.chair?.position.set(sx, 0, sz)
+    const sitting = p.leg.chair === 'move' || (p.leg.floor === 'home' && p.leg.path.length === 1) // 坐著滑、起身／坐下的那一下
+    const walking = p.walking && !sitting
+    body.position.set(p.x, a.homeY + (walking ? Math.abs(Math.sin(t * 9)) * .08 : 0), p.z)
+    if (walking) { body.rotation.y = p.rot; body.rotation.z = Math.sin(t * 9) * .05 }
+    else if (sitting) { body.rotation.y = a.homeRot; body.rotation.z = 0 }
     else { body.rotation.z = 0; if (p.leg.talk && cur.b.target) body.rotation.y = Math.atan2(SEAT[cur.b.target][0] - p.x, SEAT[cur.b.target][1] - p.z) }
     // 圖示：想問題時 ❓、到交流區 ❗、講話時兩人中間 💬
     const asking = cur.b.ask && p.i === 0 && !p.walking && p.leg.path.length === 1

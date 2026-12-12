@@ -70,7 +70,16 @@ export function makeBunny(kind: string, i: number, opt: BunnyOpts = {}): Bunny {
 /** 頭上的成員色帽子（交流區、秘密花園用） */
 export const memberHat = (b: THREE.Object3D, idx: number) => put(b, rbox(1.0, .16, .85, mat(PALETTE[idx % PALETTE.length], .9)), 0, 1.7, 0)
 
-export function makeDesk() {
+/** 椅子（原點在椅墊正下方的地板，椅背在 +z）：四隻腳 */
+export function makeChair(w = .8) {
+  const g = new THREE.Group(), h = w / 2 - .07
+  put(g, rbox(w, .1, .8, mat(C.LINEN, .95)), 0, .62, 0)
+  put(g, rbox(w, w === .8 ? .7 : .8, .1, mat(C.LINEN, .95)), 0, w === .8 ? 1.0 : 1.05, .37)
+  ;[-h, h].forEach(x => [-.33, .33].forEach(z => put(g, rbox(.06, .6, .06, mat(C.WALNUT_MID)), x, .3, z)))
+  return g
+}
+/** 桌子＋椅子（椅子在 +z 1.05）；chair=false 時只有桌子（椅子另外放，可以拉開） */
+export function makeDesk(chair = true) {
   const g = new THREE.Group()
   put(g, rbox(2.4, .1, 1.3, mat(C.WALNUT_LIGHT, .7)), 0, 1, 0)
   ;[-1.05, 1.05].forEach(x => put(g, rbox(.1, .95, 1.1, mat(C.WALNUT_MID, .7)), x, .48, 0))
@@ -79,9 +88,7 @@ export function makeDesk() {
   put(g, rbox(.08, .34, .08, mat(0x3a3632, .5)), 0, 1.18, -.45)
   put(g, rbox(.7, .03, .24, mat(0xf4f0e8, .6)), 0, 1.07, .05)
   put(g, cyl(.1, .08, .16, 12, mat(0x7d8a7a, .9)), .85, 1.13, .1)
-  put(g, rbox(.8, .1, .8, mat(C.LINEN, .95)), 0, .62, 1.05)
-  put(g, rbox(.8, .7, .1, mat(C.LINEN, .95)), 0, 1.0, 1.42)
-  ;[-.35, .35].forEach(x => put(g, rbox(.06, .6, .06, mat(C.WALNUT_MID)), x, .3, 1.05))
+  if (chair) put(g, makeChair(), 0, 0, 1.05)
   return g
 }
 

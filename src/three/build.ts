@@ -47,7 +47,7 @@ export interface TalkTag { key: string; o: THREE.Object3D; f: number; tag: { el?
 
 export interface Sign {
   o?: THREE.Object3D; f: number; text: string; sub?: string; go?: string; act?: () => void
-  n?: number; extra?: number; oldest?: number; cls?: string; color?: number; floor?: boolean; tea?: boolean
+  n?: number; team?: number; extra?: number; oldest?: number; cls?: string; color?: number; floor?: boolean; tea?: boolean
 }
 interface WallSet { g: THREE.Group; n: THREE.Vector3; f: number }
 

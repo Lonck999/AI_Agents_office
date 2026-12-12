@@ -44,4 +44,9 @@ describe('樓層表', () => {
     const p = buildPlan(host([item('a', '健康')]), true, deptList())
     expect(p.short[9]).toBe('其他')
   })
+  it('本機版：科室標示也算固定角色（科長＋團隊）', () => {
+    const p = buildPlan(host([]), true, ['工作', '家庭'], d => d === '工作' ? 3 : 1)
+    expect(p.desc[3]).toBe('工作・3 位團隊・0 位承辦人')
+    expect(p.desc[4]).toBe('家庭・1 位團隊・0 位承辦人')
+  })
 })

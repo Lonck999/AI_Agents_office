@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { along, legAt, legsTotal, openCards, sorterAlert, hasTeam } from './flow'
-import { legsFor, SEAT, ELEV, LOBBY_SPOT } from '../three/team'
+import { along, legAt, legsTotal, openCards, sorterAlert, hasTeam, teamSize } from './flow'
+import { chairOut, legsFor, SEAT, ELEV, LOBBY_SPOT } from '../three/team'
 import type { Beat, Flow } from './types'
 
 const flow = (over: Partial<Flow>): Flow => ({ id: 'f', project: 'P', stage: 'sort', sort: { msgs: [] }, pm: { qa: [] }, sa: { qa: [], feedback: [], rev: 0 }, cards: [], beats: [], updatedAt: '', ...over })
@@ -20,16 +20,27 @@ describe('工作流程', () => {
   it('PM 下樓到交流區：先在自己樓層走到電梯，再出現在 1F', () => {
     const b: Beat = { id: 'b', at: '', dept: '工作', actor: 'pm', kind: 'lounge' }
     const legs = legsFor(b)
-    expect(legs.map(l => l.floor)).toEqual(['home', 'lobby', 'lobby', 'home'])
-    expect(legs[0].path[0]).toEqual(SEAT.pm)
-    expect(legs[0].path.at(-1)).toEqual(ELEV)
-    expect(legs[1].path.at(-1)).toEqual(LOBBY_SPOT.pm)
-    expect(legs[3].path.at(-1)).toEqual(SEAT.pm)
+    expect(legs.map(l => l.floor)).toEqual(['home', 'home', 'home', 'lobby', 'lobby', 'home', 'home', 'home'])
+    expect(legs[2].path[0]).toEqual(SEAT.pm)
+    expect(legs[2].path.at(-1)).toEqual(ELEV)
+    expect(legs[3].path.at(-1)).toEqual(LOBBY_SPOT.pm)
+    expect(legs.at(-1)!.path.at(-1)).toEqual(SEAT.pm)
+  })
+  it('起身：坐著連人帶椅慢慢往後滑 → 站到椅子前面才走；回來時坐回去再滑回桌前', () => {
+    const legs = legsFor({ id: 'b', at: '', dept: '工作', actor: 'pm', kind: 'visit', target: 'sa' })
+    expect(legs[0]).toMatchObject({ chair: 'move', path: [SEAT.pm, chairOut('pm')] })
+    expect(legs[0].speed).toBeLessThan(1)
+    expect(legs[1]).toMatchObject({ chair: 'out', path: [SEAT.pm] })
+    expect(legs[2]).toMatchObject({ talk: true, chair: 'out' })
+    expect(legs.at(-2)).toMatchObject({ chair: 'out', path: [chairOut('pm')] })
+    expect(legs.at(-1)).toMatchObject({ chair: 'move', path: [chairOut('pm'), SEAT.pm] })
+    expect(chairOut('pm')[1]).toBeGreaterThan(SEAT.pm[1]) // 往後（+z）拉
+    expect(teamSize('工作')).toBe(3); expect(teamSize('家庭')).toBe(1)
   })
   it('SA 有疑問去找 PM：先冒問號再走過去講話', () => {
     const legs = legsFor({ id: 'b', at: '', dept: '工作', actor: 'sa', kind: 'visit', target: 'pm', ask: true })
     expect(legs[0].path).toEqual([SEAT.sa])
-    expect(legs[1].talk).toBe(true)
+    expect(legs[3].talk).toBe(true)
   })
   it('交流區卡片和企鵝的驚嘆號', () => {
     const c = (id: string, status: 'open' | 'answered', at: string) => ({ id, flowId: 'f', dept: '工作', from: 'pm' as const, kind: 'question' as const, text: id, status, at, round: 'r' })

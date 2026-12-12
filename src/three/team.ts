@@ -23,17 +23,33 @@ const lobbyPath = (r: FlowRole): Pt[] => [ELEV, [13, -1.3], [-1.2, -1.3], LOBBY_
 /** 1F 佈告欄旁的分類角色（企鵝） */
 export const SORTER: Pt = [-2.5, -9.4]
 
-/** 從座位走到隔間中間的走道：後排先往後退到兩排中間再橫走，前排直接橫走到中間空隙（不穿過桌子） */
+/** 起身時椅子往後拉多遠；人站在椅子前面（原本的座位）再走 */
+export const CHAIR_BACK = .6
+export const chairOut = (r: FlowRole): Pt => [SEAT[r][0], SEAT[r][1] + CHAIR_BACK]
+const SLIDE = .5 // 坐著連人帶椅滑動的速度（慢慢退）
+/** 起身：連人帶椅往後滑 → 站到椅子前面 */
+const getUp = (r: FlowRole): Leg[] => [
+  { path: [SEAT[r], chairOut(r)], wait: .2, floor: 'home', speed: SLIDE, chair: 'move' },
+  { path: [SEAT[r]], wait: .3, floor: 'home', chair: 'out' },
+]
+/** 坐下：坐回拉開的椅子 → 連人帶椅往前滑回桌前 */
+const sitDown = (r: FlowRole): Leg[] => [
+  { path: [chairOut(r)], wait: .3, floor: 'home', chair: 'out' },
+  { path: [chairOut(r), SEAT[r]], wait: 0, floor: 'home', speed: SLIDE, chair: 'move' },
+]
+
+/** 從座位（椅子前面）橫走到兩張桌子中間的空隙，再走到隔間中間（不穿過桌子、也不撞到拉開的椅子） */
 function out(r: FlowRole): Pt[] {
-  const s = SEAT[r], pod = POD_OF[r], mid = pod[1] + .3, back = SEAT_SLOT[r] < 2
-  return back ? [s, [s[0], mid], [pod[0], mid]] : [s, [pod[0], s[1]], [pod[0], mid]]
+  const s = SEAT[r], pod = POD_OF[r]
+  return [s, [pod[0], s[1]], [pod[0], pod[1] + .3]]
 }
 /** 走到別人座位旁邊（去程的最後一點就是站著講話的地方） */
 function route(from: FlowRole, to: FlowRole): Pt[] {
   const a = out(from), pa = POD_OF[from], pb = POD_OF[to]
   // 站在對方桌子旁邊、兩張桌子中間的走道（從隔間中間直直走進去）
   const b: Pt[] = [[pb[0], pb[1] + .3], [pb[0], pb[1] + DESK_OFF[SEAT_SLOT[to]][1] + .3]]
-  return pa === pb ? [...a, ...b] : [...a, [pa[0], AISLE], [pb[0], AISLE], ...b]
+  if (pa === pb) return [a[0], a[1], b[1]] // 同一座：橫走到兩張桌子中間，直接走過去，不繞到隔間中間
+  return [...a, [pa[0], AISLE], [pb[0], AISLE], ...b]
 }
 const toElev = (r: FlowRole): Pt[] => [...out(r), [POD_OF[r][0], AISLE], [14, AISLE], ELEV]
 
@@ -43,16 +59,20 @@ export function legsFor(b: Beat): Leg[] {
   if (b.kind === 'visit' && b.target) {
     const path = route(b.actor, b.target)
     return [
-      ...(b.ask ? [{ path: [home], wait: 1.8, floor: 'home' as const }] : []), // 先冒 ❓ 想一下
-      { path, wait: 4, floor: 'home', talk: true },
-      { path: path.slice().reverse(), wait: 0, floor: 'home' },
+      ...(b.ask ? [{ path: [home], wait: 1.8, floor: 'home' as const }] : []), // 坐著先冒 ❓ 想一下
+      ...getUp(b.actor),
+      { path, wait: 4, floor: 'home', talk: true, chair: 'out' },
+      { path: path.slice().reverse(), wait: 0, floor: 'home', chair: 'out' },
+      ...sitDown(b.actor),
     ]
   }
   const p = toElev(b.actor)
   return [
-    { path: p, wait: .4, floor: 'home' },
-    { path: lobbyPath(b.actor), wait: 6, floor: 'lobby' },
-    { path: lobbyPath(b.actor).slice().reverse(), wait: .4, floor: 'lobby' },
-    { path: p.slice().reverse(), wait: 0, floor: 'home' },
+    ...getUp(b.actor),
+    { path: p, wait: .4, floor: 'home', chair: 'out' },
+    { path: lobbyPath(b.actor), wait: 6, floor: 'lobby', chair: 'out' },
+    { path: lobbyPath(b.actor).slice().reverse(), wait: .4, floor: 'lobby', chair: 'out' },
+    { path: p.slice().reverse(), wait: 0, floor: 'home', chair: 'out' },
+    ...sitDown(b.actor),
   ]
 }

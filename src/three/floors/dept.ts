@@ -2,14 +2,14 @@
 import * as THREE from 'three'
 import { SOFT, animalOf, waitH } from '../../domain/rules'
 import { chiefCounts } from '../../domain/chief'
-import { hasTeam, ROLE_NAME } from '../../domain/flow'
+import { hasTeam, ROLE_NAME, teamSize } from '../../domain/flow'
 import type { FlowRole } from '../../domain/types'
 import type { Actor } from '../actors'
-import { DESK_OFF, POD_D, POD_W, STAFF_ROW_Z, TEAM_POD } from '../team'
+import { DESK_OFF, POD_D, POD_W, SEAT, SEAT_SLOT, STAFF_ROW_Z, TEAM_POD } from '../team'
 import { isLocal } from '../../composables/useLocal'
 import type { Build } from '../build'
 import { BD, BW, C, CLEAR, FROST, blend, cyl, emi, mat, put, rbox } from '../kit'
-import { makeBunny, makeDesk, plant, rug } from '../models'
+import { makeBunny, makeChair, makeDesk, plant, rug } from '../models'
 import type { DeptRoom } from '../plan'
 
 const MAX = 24 // 一層最多 6 座隔間（有團隊的科室前排給團隊，承辦人最多 3 座）
@@ -47,7 +47,7 @@ export function floorDept(b: Build, g: THREE.Group, f: number, r: DeptRoom, i: n
   if (isLocal.value) chief(b, g, f, r.name)
   if (withTeam) team(b, g, f, r.name, glass, r.color)
   b.signAt(g, -2, 3.7, -11.4, {
-    f, go: id, text: r.name, n: r.items.length, extra: Math.max(0, r.items.length - n),
+    f, go: id, text: r.name, n: r.items.length, team: isLocal.value ? teamSize(r.name) : 0, extra: Math.max(0, r.items.length - n),
     oldest: Math.max(0, ...r.items.map(waitH)), color: r.color,
   })
 }
@@ -67,9 +67,7 @@ function chief(b: Build, g: THREE.Group, f: number, dept: string) {
   })
   put(dg, rbox(.7, .03, .24, mat(0xf4f0e8, .6)), 0, 1.07, .05) // 鍵盤
   put(dg, cyl(.1, .08, .16, 12, mat(0x7d8a7a, .9)), 1.7, 1.13, .1) // 杯子
-  put(dg, rbox(.9, .1, .9, mat(C.LINEN, .95)), 0, .62, 1.05) // 椅子
-  put(dg, rbox(.9, .8, .1, mat(C.LINEN, .95)), 0, 1.05, 1.47)
-  ;[-.38, .38].forEach(x => put(dg, rbox(.06, .6, .06, mat(C.WALNUT_MID)), x, .3, 1.05))
+  put(dg, makeChair(.9), 0, 0, 1.05) // 椅子
   const bn = makeBunny('chat', 7, { animal: 'bear', fur: 0x8a5a3a, tie: true }); bn.position.set(0, -.1, 1.05); bn.rotation.y = Math.PI; dg.add(bn)
   bn.userData.arm.visible = c.request > 0 // 有請求合併就舉手
   const act = () => nav.openChief(dept)
@@ -85,18 +83,21 @@ function team(b: Build, g: THREE.Group, f: number, dept: string, glass: THREE.Ma
   const [px, pz] = TEAM_POD
   rug(g, px, pz, POD_W - .2, POD_D - .2, blend(color, 0xf1ede6, .55), .01)
   b.glassRoom(g, f, px, pz, POD_W, POD_D, 2.7, glass, 1.6, 's')
-  DESK_OFF.forEach(([dx, dz]) => { const dg = new THREE.Group(); dg.position.set(px + dx, 0, pz + dz); g.add(dg); dg.add(makeDesk()) })
+  // 有角色的位子：椅子另外放（起身時會拉開）；空位：桌椅一組
+  const taken = new Set(TEAM.map(t => SEAT_SLOT[t.role]))
+  DESK_OFF.forEach(([dx, dz], k) => { const dg = new THREE.Group(); dg.position.set(px + dx, 0, pz + dz); g.add(dg); dg.add(makeDesk(!taken.has(k))) })
   const flows = S.flows.filter(x => x.dept === dept)
   const waiting = flows.some(x => x.cards.some(c => c.status === 'open'))
   for (const t of TEAM) {
     const mk = () => { const o = makeBunny('chat', 0, { animal: t.animal, fur: t.fur }); o.rotation.y = Math.PI; o.position.y = -.1; return o }
     const home = mk(); g.add(home)
+    const [sx, sz] = SEAT[t.role], chair = put(g, makeChair(), sx, 0, sz)
     const lobby = b.floors[1], visitor = lobby ? mk() : null
     if (visitor) { visitor.visible = false; lobby.add(visitor) }
     const act = () => nav.openLounge()
     const talk = b.anchorAt(g, 0, 2.7, 0)
     const a: Actor = {
-      role: t.role, dept, home, visitor, homeRot: Math.PI, homeY: -.1,
+      role: t.role, dept, home, visitor, homeRot: Math.PI, homeY: -.1, chair,
       beats: flows.flatMap(x => x.beats.filter(y => y.actor === t.role)).sort((p, q) => p.at.localeCompare(q.at)),
       tags: [], alert: t.role === 'pm' && waiting, talk, talkTag: {},
     }
