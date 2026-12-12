@@ -18,6 +18,9 @@ const draft = reactive<Record<string, string>>({})
 const sending = ref('')
 const err = ref('')
 
+// 同意鈕和回覆提示：依卡片要局長決定的事
+const OK_TEXT = { plan: '同意', design: '同意設計', continue: '讓他繼續', push: '同意 push 並開 PR' }
+const HINT = { plan: '要改的地方（寫了就是不同意，SA 會照著改）', design: '要改的地方（寫了就是不同意，設計會照著改）', continue: '給他的提示（寫了會帶著提示再試一次）', push: '不同意的原因（寫了就先不 push）' }
 const who = (c: FlowCard) => `${c.dept}科 ${ROLE_NAME[c.from]}`
 const project = (c: FlowCard) => store.flows.find(f => f.id === c.flowId)?.project || ''
 
@@ -42,11 +45,11 @@ const retry = (id: string) => api('/flow/retry', { id }).catch(e => { err.value 
       <div class="who">❗ {{ who(c) }}・「{{ project(c) }}」・{{ fmt(c.at) }}</div>
       <p class="q">{{ c.text }}</p>
       <div v-if="c.kind === 'approval'" class="row">
-        <button class="btn" type="button" @click="office.close(); office.openMeeting()">去會議室看</button>
-        <button class="btn primary" type="button" :disabled="!!sending" @click="approve(c)">同意</button>
+        <button v-if="!c.action || c.action === 'design'" class="btn" type="button" @click="office.close(); office.openMeeting()">去會議室看</button>
+        <button class="btn primary" type="button" :disabled="!!sending" @click="approve(c)">{{ OK_TEXT[c.action || 'plan'] }}</button>
       </div>
       <form class="newproj" @submit.prevent="reply(c)">
-        <textarea v-model="draft[c.id]" rows="2" maxlength="2000" :placeholder="c.kind === 'approval' ? '要改的地方（寫了就是不同意，SA 會照著改）' : '回覆'" :aria-label="'回覆' + who(c)" />
+        <textarea v-model="draft[c.id]" rows="2" maxlength="2000" :placeholder="c.kind === 'approval' ? HINT[c.action || 'plan'] : '回覆'" :aria-label="'回覆' + who(c)" />
         <div class="row"><button class="btn" :class="{ primary: c.kind !== 'approval' }" type="submit" :disabled="!!sending || !(draft[c.id] || '').trim()">{{ c.kind === 'approval' ? '回覆意見' : '回覆' }}</button></div>
       </form>
     </article>

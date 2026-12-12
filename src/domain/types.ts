@@ -104,6 +104,9 @@ export interface FlowCard {
   at: string; answeredAt?: string
   /** 哪一輪問的（同一輪全部回完才往下走） */
   round: string
+  /** 按「同意」要做的事：沒寫＝同意架構；design＝同意設計；continue＝讓卡住／超過上限的任務繼續；push＝push 並開 PR */
+  action?: 'design' | 'continue' | 'push'
+  taskId?: string
 }
 /** 一段動畫：角色走去找另一個角色（visit），或下樓到交流區留言（lounge） */
 export interface Beat { id: string; at: string; dept: string; actor: FlowRole; kind: 'visit' | 'lounge'; target?: FlowRole; ask?: boolean }

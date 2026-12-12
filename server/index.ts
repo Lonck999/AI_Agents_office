@@ -10,6 +10,7 @@ import * as ai from './ai.ts'
 import * as github from './github.ts'
 import { createChief } from './chief.ts'
 import { createFlows } from './flow.ts'
+import { createWorkspace } from './workspace.ts'
 import { deptList } from '../src/domain/rules.ts'
 import type { FlowsDoc } from '../src/domain/types.ts'
 import type { Project } from '../src/domain/types.ts'
@@ -161,6 +162,7 @@ const routes: Record<string, Handler> = {
   'POST /api/flow/confirm': async req => { const { id, dept, repoName } = await body(req); void flows.confirm(String(id), String(dept), String(repoName)); return { ok: true } },
   'POST /api/flow/reply': async req => { const { cardId, text } = await body(req); void flows.reply(String(cardId), String(text || '')); return { ok: true } },
   'POST /api/flow/approve': async req => { const { cardId } = await body(req); flows.approve(String(cardId)); return { ok: true } },
+  'POST /api/flow/design': async req => { const { id } = await body(req); return flows.designFiles(String(id)) },
   'POST /api/flow/retry': async req => { const { id } = await body(req); void flows.retry(String(id)); return { ok: true } },
   'POST /api/chief/check': async () => { void chief.check(); return { ok: true } }, // 在背景跑，進度看 chiefReports 文件
   'POST /api/chief/approve': async req => { const { id, sha } = await body(req); return chief.approve(String(id), String(sha)) },
@@ -181,6 +183,7 @@ const chief = createChief({
 
 // ---------- 工作流程 ----------
 const flows = createFlows({
+  dataDir: DATA, ws: createWorkspace(DATA),
   getFlows: () => store.get(PRIV, 'flows') as FlowsDoc | undefined,
   setFlows: doc => store.set(PRIV, 'flows', doc),
   getProjects: () => ((store.get(...PROJECTS) as { list?: Project[] })?.list) || [],

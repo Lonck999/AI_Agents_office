@@ -6,6 +6,7 @@ import { STAGE_TEXT } from '../../domain/flow'
 import { useOfficeStore } from '../../stores/office'
 import { useOffice } from '../../composables/useOffice'
 import MermaidView from '../MermaidView.vue'
+import DesignView from '../DesignView.vue'
 
 const store = useOfficeStore()
 const office = useOffice()
@@ -30,6 +31,10 @@ const plans = computed(() => store.flows.filter(f => f.sa.plan).sort((a, b) => (
       <template v-if="f.sa.plan!.flow">
         <h5>流程圖</h5>
         <MermaidView :code="f.sa.plan!.flow" :label="f.project + ' 流程圖'" />
+      </template>
+      <template v-if="f.dev && f.dev.tasks.some(t => t.role === 'design')">
+        <h5>設計稿 <span class="when">{{ f.dev.design === 'approved' ? '已同意' : f.dev.design === 'review' ? '等你同意' : '設計中' }}</span></h5>
+        <DesignView v-if="f.dev.design !== 'todo'" :id="f.id" :project="f.project" />
       </template>
       <details v-if="f.pm.requirements">
         <summary>PM 的需求文件</summary>

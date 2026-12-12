@@ -1,10 +1,14 @@
-// 工作流程引擎（第 1 階段）：分類 → PM 問需求 → SA 規劃 → 局長同意架構
+// 工作流程引擎：第 1 階段 分類 → PM 問需求 → SA 規劃 → 局長同意架構；第 2 階段（開發）交給 dev.ts
 //   每一步都用局長連的 AI 想；要問局長的事變成交流區的卡片，局長回覆後再往下走。
 //   畫面上的走路、💬 由 beats 驅動（後端只記「誰在什麼時候去找誰」）。
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import type { Config } from './config.ts'
 import { sample } from './ai.ts'
 import { hasTeam } from '../src/domain/flow.ts'
 import type { Beat, Flow, FlowCard, FlowRole, FlowsDoc, Project } from '../src/domain/types.ts'
+import { createDev, type DevCtx } from './dev.ts'
+import type { Workspace } from './workspace.ts'
 
 export interface FlowDeps {
   getFlows(): FlowsDoc | undefined
@@ -14,6 +18,11 @@ export interface FlowDeps {
   depts(): string[]
   config(): Config
   syncGithub(): Promise<unknown>
+  /** 第 2 階段：工作資料夾放哪（data/），git worktree */
+  dataDir: string
+  ws: Workspace
+  /** 測試用：換掉寫程式的 AI */
+  coder?: DevCtx['coder']
 }
 
 const now = () => new Date().toISOString()
@@ -56,9 +65,16 @@ export function createFlows(d: FlowDeps) {
   function beat(f: Flow, b: Omit<Beat, 'id' | 'at' | 'dept'>, delayMs = 0) {
     f.beats.push({ id: rid(), at: new Date(Date.now() + delayMs).toISOString(), dept: f.dept || '', ...b })
   }
-  function cards(f: Flow, from: FlowRole, texts: string[], kind: FlowCard['kind'] = 'question') {
+  function cards(f: Flow, from: FlowRole, texts: string[], kind: FlowCard['kind'] = 'question', extra: Pick<FlowCard, 'action' | 'taskId'> = {}) {
     const round = rid()
-    for (const text of texts) f.cards.push({ id: rid(), flowId: f.id, dept: f.dept || '', from, kind, text, status: 'open', at: now(), round })
+    for (const text of texts) f.cards.push({ id: rid(), flowId: f.id, dept: f.dept || '', from, kind, text, status: 'open', at: now(), round, ...extra })
+  }
+  const dev = createDev({ get, save, beat, cards, project, config: d.config, askJSON: p => askJSON(d.config(), p), dataDir: d.dataDir, ws: d.ws, coder: d.coder })
+  /** 第 2 階段的步驟在背景跑（不佔專案的步驟佇列，三個人要能同時寫）；出錯記在流程上 */
+  function bg(id: string, label: string, fn: () => Promise<unknown>) {
+    const f = get(id); if (f && label) save({ ...f, busy: label, error: undefined })
+    return fn().catch(e => { const g = get(id); if (g) save({ ...g, busy: undefined, error: (e as Error).message }) })
+      .finally(() => { const g = get(id); if (g && label && g.busy === label) save({ ...g, busy: undefined }) })
   }
 
   // ---------- 分類 ----------
@@ -239,6 +255,9 @@ ${answered.map((c, i) => `${i + 1}. ${c.text}\n   局長：${c.answer}`).join('\
     if (c.status !== 'open') fail('這張卡片已經回過了')
     if (!text.trim()) fail('要寫回覆')
     c.status = 'answered'; c.answer = text.trim().slice(0, 2000); c.answeredAt = now()
+    if (c.action === 'design') { save(f); return bg(f.id, '', () => dev.design(f.id, c.taskId!, c.answer!)) } // 設計照意見改
+    if (c.action === 'continue') { save(f); return bg(f.id, '', () => dev.resume(f.id, c.taskId!, c.answer!)) } // 帶著提示再試
+    if (c.action === 'push') { save(f); return } // 不同意 push：先停在這裡，按「再試一次」會重新請示
     if (c.kind === 'approval') { // 對架構有意見：SA 照意見改
       f.sa.feedback.push(c.answer)
       save({ ...f, stage: 'sa-plan' })
@@ -260,7 +279,11 @@ ${answered.map((c, i) => `${i + 1}. ${c.text}\n   局長：${c.answer}`).join('\
     const c = f.cards.find(x => x.id === cardId)!
     if (c.kind !== 'approval' || c.status !== 'open') fail('這張卡片不能同意')
     c.status = 'approved'; c.answeredAt = now()
+    if (c.action === 'design') { save(f); return bg(f.id, '', () => dev.approveDesign(f.id, c.taskId!)) }
+    if (c.action === 'continue') { save(f); return bg(f.id, '', () => dev.resume(f.id, c.taskId!)) }
+    if (c.action === 'push') { save(f); return bg(f.id, '正在 push 並開 PR…', () => dev.push(f.id)) }
     save({ ...f, stage: 'approved' })
+    if (hasTeam(f.dept)) return bg(f.id, '', () => dev.start(f.id)) // 架構同意了：第 2 階段開工
   }
 
   /** 出錯時重跑目前這一步 */
@@ -270,6 +293,9 @@ ${answered.map((c, i) => `${i + 1}. ${c.text}\n   局長：${c.answer}`).join('\
       sort: ['分類角色在想…', sortStep], 'pm-ask': ['PM 在想…', pmStep], 'sa-plan': ['SA 規劃中…', saStep],
     }
     if (f.stage === 'creating' && f.dept) return confirm(id, f.dept, project(f)?.repoName || f.sort.proposal?.repoName || '')
+    if (f.stage === 'approved' || (f.stage === 'dev' && !f.dev?.tasks.length)) return bg(id, '', () => dev.start(id))
+    if (f.stage === 'dev') return bg(id, '', () => dev.kick(id))
+    if (f.stage === 'pr-ask') return bg(id, '', () => dev.finish(id))
     const s = step[f.stage] || fail('這一步不用重試')
     return queue(id, s[0], s[1])
   }
@@ -277,7 +303,17 @@ ${answered.map((c, i) => `${i + 1}. ${c.text}\n   局長：${c.answer}`).join('\
   /** 後端重開：上次做到一半的步驟不會自己接著跑，標成出錯讓局長按「再試一次」 */
   function recover() {
     for (const f of all()) if (f.busy) save({ ...f, busy: undefined, error: '上次做到一半中斷了（後端重開過）' })
+    for (const f of all()) if (f.stage === 'dev') dev.recover(f)
   }
 
-  return { recover, startNew, sortAnswer, seen, confirm, reply, approve, retry }
+  /** 設計稿（會議室看）：docs/design/ 的 README.md 和 index.html */
+  function designFiles(id: string) {
+    const f = get(id) || fail('找不到這個流程')
+    const full = project(f)?.repo?.full || fail('這個專案還沒有 repo')
+    const dir = join(d.ws.dirOf(full, 'design'), 'docs', 'design')
+    const read = (n: string, max: number) => { const p = join(dir, n); return existsSync(p) ? readFileSync(p, 'utf8').slice(0, max) : '' }
+    return { readme: read('README.md', 20000), html: read('index.html', 400000) }
+  }
+
+  return { recover, startNew, sortAnswer, seen, confirm, reply, approve, retry, designFiles }
 }
