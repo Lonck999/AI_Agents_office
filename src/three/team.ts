@@ -30,8 +30,9 @@ function out(r: FlowRole): Pt[] {
 }
 /** 走到別人座位旁邊（去程的最後一點就是站著講話的地方） */
 function route(from: FlowRole, to: FlowRole): Pt[] {
-  const a = out(from), b = out(to).slice(1).reverse(), pa = POD_OF[from], pb = POD_OF[to]
-  if (SEAT_SLOT[to] < 2) { const [x, z] = b[b.length - 1]; b[b.length - 1] = [x + (pb[0] > x ? 1 : -1), z] } // 後排：站在椅子斜後方，不跟對方疊在一起
+  const a = out(from), pa = POD_OF[from], pb = POD_OF[to]
+  // 站在對方桌子旁邊、兩張桌子中間的走道（從隔間中間直直走進去）
+  const b: Pt[] = [[pb[0], pb[1] + .3], [pb[0], pb[1] + DESK_OFF[SEAT_SLOT[to]][1] + .3]]
   return pa === pb ? [...a, ...b] : [...a, [pa[0], AISLE], [pb[0], AISLE], ...b]
 }
 const toElev = (r: FlowRole): Pt[] => [...out(r), [POD_OF[r][0], AISLE], [14, AISLE], ELEV]
