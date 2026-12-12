@@ -5,7 +5,7 @@ import { C, FH, ball, cyl, emi, mat, put, rbox, rnd } from './kit'
 export const PALETTE = [0xd9733b, 0x3f6fb5, 0x2f8a74, 0x8a5cc2] // 成員代表色
 
 export interface BunnyOpts { animal?: string; shade?: number; fur?: number; tie?: boolean }
-export interface BunnyData { head: THREE.Mesh; arm: THREE.Group; y0?: number }
+export interface BunnyData { head: THREE.Mesh; arm: THREE.Group; y0?: number; /** 尾巴（坐在椅子上時藏起來，免得穿過椅背） */ tail?: THREE.Object3D }
 export type Bunny = THREE.Group & { userData: BunnyData }
 
 const KIND_FUR: Record<string, number[]> = {
@@ -30,6 +30,7 @@ export function makeBunny(kind: string, i: number, opt: BunnyOpts = {}): Bunny {
   const cols = opt.animal ? ANIMAL_FUR[an] : (KIND_FUR[kind] || KIND_FUR.chat)
   const fur = mat(opt.fur || cols[(opt.shade ?? i) % cols.length])
   const white = mat(0xf6f1e8), dark = mat(0x2f3a33)
+  let tail: THREE.Object3D | undefined
   put(g, rbox(.9, .95, .8, fur), 0, 1.25, 0)
   const head = put(g, rbox(1.05, .85, .9, fur), 0, 2.05, 0)
   if (an === 'bear') {
@@ -45,12 +46,12 @@ export function makeBunny(kind: string, i: number, opt: BunnyOpts = {}): Bunny {
     ;[-.33, .33].forEach((x, k) => { const e = put(g, cone(.2, .36, fur), x, 2.62, 0); e.rotation.z = k ? -.12 : .12; put(g, cone(.1, .2, white), x, 2.58, .1) })
     put(g, rbox(.62, .34, .12, white), 0, 1.86, .46); put(g, rbox(.16, .1, .04, dark), 0, 2.0, .53)
     put(g, rbox(.5, .55, .06, white), 0, 1.25, .41)
-    const tail = put(g, new THREE.Mesh(new THREE.TorusGeometry(.18, .08, 6, 10, Math.PI * 1.5), fur), 0, 1.55, -.45); tail.rotation.y = Math.PI / 2
+    tail = put(g, new THREE.Mesh(new THREE.TorusGeometry(.18, .08, 6, 10, Math.PI * 1.5), fur), 0, 1.55, -.45); tail.rotation.y = Math.PI / 2
   } else if (an === 'cat') {
     ;[-.34, .34].forEach((x, k) => { const e = put(g, cone(.17, .3, fur), x, 2.6, 0); e.rotation.z = k ? -.18 : .18; put(g, cone(.08, .16, mat(0xf7c9c0)), x, 2.57, .09) })
     put(g, rbox(.12, .08, .04, mat(0xe48a9a)), 0, 1.98, .47)
     ;[-1, 1].forEach(sd => [1.96, 1.9].forEach(y => { const w = put(g, rbox(.32, .02, .02, dark, false), sd * .4, y, .47); w.rotation.z = sd * (y > 1.93 ? .1 : -.1) }))
-    const tail = put(g, rbox(.1, .8, .1, fur), .3, 1.3, -.5); tail.rotation.z = -.5
+    tail = put(g, rbox(.1, .8, .1, fur), .3, 1.3, -.5); tail.rotation.z = -.5
   } else if (an === 'penguin') {
     put(g, rbox(.62, .78, .06, white), 0, 1.22, .41); put(g, rbox(.8, .5, .06, white), 0, 2.0, .44)
     put(g, rbox(.22, .12, .2, mat(0xf2a93b)), 0, 1.92, .56)
@@ -63,19 +64,31 @@ export function makeBunny(kind: string, i: number, opt: BunnyOpts = {}): Bunny {
   if (opt.tie) { put(g, rbox(.16, .5, .04, mat(0x8f2b25)), 0, 1.38, .42); put(g, rbox(.3, .08, .04, mat(0xffffff)), 0, 1.66, .42) }
   const arm = new THREE.Group(); put(arm, rbox(.2, .8, .2, fur), 0, .4, 0)
   arm.position.set(.55, 1.55, 0); arm.visible = false; g.add(arm) // 等太久會舉手
-  g.userData = { head, arm }
+  g.userData = { head, arm, tail }
   return g
 }
 
 /** 頭上的成員色帽子（交流區、秘密花園用） */
 export const memberHat = (b: THREE.Object3D, idx: number) => put(b, rbox(1.0, .16, .85, mat(PALETTE[idx % PALETTE.length], .9)), 0, 1.7, 0)
 
-/** 椅子（原點在椅墊正下方的地板，椅背在 +z）：四隻腳 */
-export function makeChair(w = .8) {
-  const g = new THREE.Group(), h = w / 2 - .07
-  put(g, rbox(w, .1, .8, mat(C.LINEN, .95)), 0, .62, 0)
-  put(g, rbox(w, w === .8 ? .7 : .8, .1, mat(C.LINEN, .95)), 0, w === .8 ? 1.0 : 1.05, .37)
-  ;[-h, h].forEach(x => [-.33, .33].forEach(z => put(g, rbox(.06, .6, .06, mat(C.WALNUT_MID)), x, .3, z)))
+/** 電腦椅（原點在椅墊正下方的地板，椅背在 +z）：黑色皮椅墊、微微後仰的高椅背、扶手、氣壓桿、五爪腳和輪子 */
+export function makeChair() {
+  const g = new THREE.Group(), leather = mat(0x2b2b2e, .45), base = mat(0x1d1d1f, .6)
+  // 五爪腳＋輪子
+  for (let k = 0; k < 5; k++) {
+    const a = k / 5 * Math.PI * 2, leg = new THREE.Group(); leg.rotation.y = a; leg.position.y = .12; g.add(leg)
+    put(leg, rbox(.07, .06, .42, base), 0, 0, .21)
+    put(leg, ball(.055, base), 0, -.07, .4)
+  }
+  put(g, cyl(.09, .09, .06, 10, base), 0, .14, 0)
+  put(g, cyl(.04, .04, .36, 8, mat(0x6d6f73, .3)), 0, .33, 0) // 氣壓桿
+  put(g, rbox(.92, .14, .82, leather), 0, .58, 0) // 椅墊
+  const back = put(g, rbox(.88, 1.0, .14, leather), 0, 1.2, .5); back.rotation.x = .12 // 椅背
+  put(g, rbox(.6, .2, .1, leather), 0, .7, .44) // 椅背和椅墊的接縫
+  ;[-1, 1].forEach(s => { // 扶手
+    put(g, rbox(.07, .26, .07, base), s * .53, .76, .1)
+    put(g, rbox(.12, .07, .62, leather), s * .53, .92, .02)
+  })
   return g
 }
 /** 桌子＋椅子（椅子在 +z 1.05）；chair=false 時只有桌子（椅子另外放，可以拉開） */

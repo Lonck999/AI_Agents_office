@@ -34,6 +34,7 @@ export function floorDept(b: Build, g: THREE.Group, f: number, r: DeptRoom, i: n
       const dg = new THREE.Group(); dg.position.set(px + (j % 2 ? 1.9 : -1.9), 0, pz + (j < 2 ? -1.7 : 1.5)); g.add(dg); dg.add(makeDesk())
       const bn = makeBunny(a.kind === 'chatgpt' ? 'codex' : a.kind, k, animalOf(a.id)); bn.position.set(0, -.1, 1.05); bn.rotation.y = Math.PI; dg.add(bn)
       const h = waitH(a); bn.userData.arm.visible = h >= SOFT
+      if (bn.userData.tail) bn.userData.tail.visible = false // 一直坐著：尾巴藏起來，免得穿過椅背
       b.objs.push({ a, m: host, b: bn, f, room: id, h, phase: (k * 1.37 + i) % 6 })
     })
   }
@@ -67,7 +68,7 @@ function chief(b: Build, g: THREE.Group, f: number, dept: string) {
   })
   put(dg, rbox(.7, .03, .24, mat(0xf4f0e8, .6)), 0, 1.07, .05) // 鍵盤
   put(dg, cyl(.1, .08, .16, 12, mat(0x7d8a7a, .9)), 1.7, 1.13, .1) // 杯子
-  put(dg, makeChair(.9), 0, 0, 1.05) // 椅子
+  put(dg, makeChair(), 0, 0, 1.05) // 椅子
   const bn = makeBunny('chat', 7, { animal: 'bear', fur: 0x8a5a3a, tie: true }); bn.position.set(0, -.1, 1.05); bn.rotation.y = Math.PI; dg.add(bn)
   bn.userData.arm.visible = c.request > 0 // 有請求合併就舉手
   const act = () => nav.openChief(dept)

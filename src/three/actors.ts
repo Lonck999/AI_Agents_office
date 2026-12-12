@@ -36,6 +36,7 @@ function current(a: Actor, now: number) {
   return null
 }
 
+const setTail = (o: THREE.Object3D, on: boolean) => { const t = o.userData.tail as THREE.Object3D | undefined; if (t) t.visible = on }
 const show = (el: HTMLElement | null | undefined, on: boolean) => { if (el) el.style.display = on ? '' : 'none' }
 function setIcon(a: Actor, ic: string) {
   const t = ic || (a.alert ? '❗' : '')
@@ -53,6 +54,7 @@ export function stepActors(list: Actor[], now: number, t: number) {
       const [x, z] = SEAT[a.role]
       h.position.set(x, a.homeY + Math.sin(t * 1.5 + x) * .03, z); h.rotation.y = a.homeRot; h.rotation.z = 0
       a.chair?.position.set(x, 0, z)
+      setTail(h, false)
       setIcon(a, ''); show(a.talkTag.el, false); continue
     }
     const p = legAt(legs(cur.b), cur.sec)
@@ -67,6 +69,9 @@ export function stepActors(list: Actor[], now: number, t: number) {
     else a.chair?.position.set(sx, 0, sz)
     const sitting = p.leg.chair === 'move' || (p.leg.floor === 'home' && p.leg.path.length === 1) // 坐著滑、起身／坐下的那一下
     const walking = p.walking && !sitting
+    // 坐在椅子上（滑動、想問題、坐回拉開的椅子）就藏尾巴；站起來在椅子前面或走路時才看得到
+    const onChair = p.leg.chair === 'move' || (p.leg.path.length === 1 && p.leg.floor === 'home' && (!p.leg.chair || p.z !== sz))
+    setTail(body, !onChair)
     body.position.set(p.x, a.homeY + (walking ? Math.abs(Math.sin(t * 9)) * .08 : 0), p.z)
     if (walking) { body.rotation.y = p.rot; body.rotation.z = Math.sin(t * 9) * .05 }
     else if (sitting) { body.rotation.y = a.homeRot; body.rotation.z = 0 }
