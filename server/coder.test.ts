@@ -1,0 +1,62 @@
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, expect, it } from 'vitest'
+import { BASH_ALLOW, claudeArgs, sandboxSettings } from './coder.ts'
+import { createWorkspace } from './workspace.ts'
+
+describe('寫程式的 AI 沙盒', () => {
+  const args = claudeArgs('/x/data')
+  it('一定開 restricted、不讀使用者設定和 MCP、不會跳權限詢問', () => {
+    for (const f of ['--restricted', '--safe-mode', '--strict-mcp-config', '--no-session-persistence']) expect(args).toContain(f)
+    expect(args[args.indexOf('--permission-mode') + 1]).toBe('dontAsk')
+    expect(args[args.indexOf('--permission-prompts') + 1]).toBe('none')
+    expect(args).not.toContain('--dangerously-skip-permissions')
+    expect(args[args.indexOf('--max-turns') + 1]).toBe('50')
+  })
+  it('Bash 只開白名單：不能 push／commit／curl／rm', () => {
+    expect(BASH_ALLOW.every(x => /^Bash\((npm|npx|git (status|diff|log))/.test(x))).toBe(true)
+    expect(BASH_ALLOW.join()).not.toMatch(/push|commit|merge|curl|rm /)
+  })
+  it('作業系統沙盒：只通 npm registry、讀不到憑證和 API key', () => {
+    const s = sandboxSettings('/x/data').sandbox
+    expect(s.enabled).toBe(true); expect(s.allowUnsandboxedCommands).toBe(false)
+    expect(s.network.allowedDomains).toEqual(['registry.npmjs.org'])
+    expect(s.filesystem.denyRead).toEqual(expect.arrayContaining(['/x/data/config.json', '/x/data/users', join(homedir(), '.ssh'), join(homedir(), '.config/gh')]))
+    expect(JSON.parse(args[args.indexOf('--settings') + 1])).toEqual(sandboxSettings('/x/data'))
+  })
+})
+
+describe('工作資料夾（本機 git，不連 GitHub）', () => {
+  it('整合分支 → 角色 worktree → commit 用機器人身分 → 串接 merge', async () => {
+    const d = mkdtempSync(join(tmpdir(), 'office-ws-'))
+    // 假的「遠端」：一個 bare repo，裡面有 main
+    const remote = join(d, 'remote.git'), seed = join(d, 'seed')
+    execFileSync('git', ['init', '-q', '--bare', '-b', 'main', remote])
+    execFileSync('git', ['clone', '-q', remote, seed]); writeFileSync(join(seed, 'README.md'), 'hi')
+    execFileSync('git', ['-C', seed, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qam', 'init', '--allow-empty'])
+    execFileSync('git', ['-C', seed, 'add', '-A']); execFileSync('git', ['-C', seed, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'readme'])
+    execFileSync('git', ['-C', seed, 'push', '-q', 'origin', 'main'])
+    const ws = createWorkspace(join(d, 'data'))
+    // clone 用 gh；測試裡直接先 clone 好
+    execFileSync('git', ['clone', '-q', remote, ws.mainOf('o/r')])
+    await ws.ensure('o/r', 'feat/office-1')
+    const db = await ws.worktree('o/r', 'db', 'feat/office-1'), be = await ws.worktree('o/r', 'be', 'feat/office-1')
+    writeFileSync(join(db, 'schema.sql'), 'create table t(id int);')
+    expect(await ws.commit(db, '工作', '資料庫', '資料表')).toBeTruthy()
+    expect(await ws.commit(db, '工作', '資料庫', '沒改東西')).toBeNull()
+    const author = execFileSync('git', ['-C', db, 'log', '-1', '--format=%an <%ae>'], { encoding: 'utf8' }).trim()
+    expect(author).toBe('工作科 資料庫 <office-ai@users.noreply.localhost>')
+    expect(await ws.changed(db)).toEqual(['schema.sql'])
+    // 後端串接資料庫的分支
+    expect(await ws.merge(be, '工作', '後端', 'feat/db')).toEqual({ ok: true })
+    expect(existsSync(join(be, 'schema.sql'))).toBe(true)
+    // 衝突：兩邊改同一行 → 放棄 merge、回報檔案
+    writeFileSync(join(db, 'README.md'), 'db'); await ws.commit(db, '工作', '資料庫', 'x')
+    writeFileSync(join(be, 'README.md'), 'be'); await ws.commit(be, '工作', '後端', 'y')
+    const m = await ws.merge(be, '工作', '後端', 'feat/db')
+    expect(m.ok).toBe(false); if (!m.ok) expect(m.conflicts).toEqual(['README.md'])
+    expect(readFileSync(join(be, 'README.md'), 'utf8')).toBe('be') // merge 已放棄，沒留下衝突標記
+  })
+})
