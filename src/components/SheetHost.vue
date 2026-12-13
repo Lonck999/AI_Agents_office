@@ -15,13 +15,14 @@ import ArchiveSheet from './sheets/ArchiveSheet.vue'
 import ChiefSheet from './sheets/ChiefSheet.vue'
 import MeetingSheet from './sheets/MeetingSheet.vue'
 import SortSheet from './sheets/SortSheet.vue'
+import TasksSheet from './sheets/TasksSheet.vue'
 import RoleSheet from './sheets/RoleSheet.vue'
 
 const office = useOffice()
 
 const views: Record<string, Component> = {
   item: ItemSheet, lounge: LoungeSheet, board: BoardSheet, mine: MineSheet,
-  send: SendSheet, wall: WallSheet, guide: GuideSheet, gate: GateSheet, floor: FloorSheet, archive: ArchiveSheet, chief: ChiefSheet, meeting: MeetingSheet, sort: SortSheet, role: RoleSheet,
+  send: SendSheet, wall: WallSheet, guide: GuideSheet, gate: GateSheet, floor: FloorSheet, archive: ArchiveSheet, chief: ChiefSheet, meeting: MeetingSheet, sort: SortSheet, role: RoleSheet, tasks: TasksSheet,
 }
 
 const panel = ref<HTMLElement | null>(null)

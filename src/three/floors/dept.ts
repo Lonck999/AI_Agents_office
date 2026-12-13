@@ -50,7 +50,7 @@ export function floorDept(b: Build, g: THREE.Group, f: number, r: DeptRoom, i: n
   if (isLocal.value) chief(b, g, f, r.name)
   if (withTeam) team(b, g, f, r.name, glass, r.color)
   b.signAt(g, -2, withTeam ? 4.2 : 3.7, -11.4, { // 有任務牆時招牌掛高一點，別擋到螢幕
-    f, go: id, text: r.name, n: r.items.length, team: isLocal.value ? teamSize(r.name) : 0, extra: Math.max(0, r.items.length - n),
+    f, go: id, text: r.name, ...(withTeam ? { act: () => b.nav.openTasks(r.name), aria: r.name + '科任務牆：點開看所有案子和現況' } : {}), n: r.items.length, team: isLocal.value ? teamSize(r.name) : 0, extra: Math.max(0, r.items.length - n),
     oldest: Math.max(0, ...r.items.map(waitH)), color: r.color,
   })
 }
