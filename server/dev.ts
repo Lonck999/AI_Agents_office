@@ -4,6 +4,7 @@
 //   - 同時最多 2 個 AI 在跑，其他人排隊；每次最多 15 分鐘或 50 步，超過就到交流區問要不要繼續
 //   - 自我檢查最多 3 次，還不過就到交流區問局長
 //   - commit、merge 由後端做；push 和開 PR 前要局長同意
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { ROLE_NAME } from '../src/domain/flow.ts'
 import type { Beat, DevRole, DevTask, Flow, FlowCard, FlowRole, Project } from '../src/domain/types.ts'
 import type { Config } from './config.ts'
@@ -213,10 +214,13 @@ ${rules('design')}`)
     if (d && d.status === 'checking' && fe?.status === 'done') await guard(d.id, () => review(id, d.id))
     if (g.dev!.tasks.every(t => t.status === 'done') && g.stage === 'dev') await finish(id)
   }
+  /** 同一件工作同時只跑一條；但自己這條流程裡再進來（例如前端做完 → 設計驗收 → 退回前端修改）要放行，不然會卡死 */
+  const owned = new AsyncLocalStorage<Set<string>>()
   async function guard(taskId: string, fn: () => Promise<unknown>) {
-    if (running.has(taskId)) return
+    const mine = owned.getStore()
+    if (running.has(taskId)) { if (mine?.has(taskId)) await fn(); return }
     running.add(taskId)
-    try { await fn() } finally { running.delete(taskId) }
+    try { await owned.run(new Set([...(mine || []), taskId]), fn) } finally { running.delete(taskId) }
   }
   /** 等的人做完了沒（前端還要等設計同意） */
   function ready(f: Flow, t: DevTask) {
@@ -321,10 +325,13 @@ ${rules(role)}`)
     if (res.limit || !res.ok) return stuck(id, taskId, res, '驗收')
     const j = lastJSON(res.text)
     if (j.ok === false && j.summary) {
-      // 不一致：設計走去找前端改（💬），前端照意見改完再檢查一次
+      // 不一致：設計走去找前端改（💬），前端照意見改完、自我檢查過了會再驗收一次；最多 3 輪，還不行就問局長
+      const round = (task(id, taskId)!.tries || 0) + 1
+      patch(id, taskId, { status: 'checking', tries: round, note: `驗收第 ${round} 次有意見：${j.summary}` })
+      if (round >= 3) return stuck(id, taskId, { ok: false, text: '', turns: 0, error: `驗收 3 次還是跟設計不一致（${j.summary}）` }, '驗收')
       const fe = taskOf(c.get(id)!, 'fe')!
       const h = c.get(id)!; c.beat(h, { actor: 'design', kind: 'visit', target: 'fe' }); c.save(h)
-      patch(id, fe.id, { status: 'todo', tries: 0 })
+      patch(id, fe.id, { status: 'queued', tries: 0, note: '照設計的意見修改：' + j.summary })
       return guard(fe.id, () => fix(id, fe.id, `設計驗收的意見：${j.summary}`)).then(() => kick(id))
     }
     patch(id, taskId, { status: 'done', note: '驗收通過', doneAt: now() })
@@ -359,6 +366,7 @@ ${rules(role)}`)
     const n = (t.note || '')
     patch(id, taskId, { status: 'todo', tries: 0 })
     if (t.role === 'design' && f.dev!.design !== 'approved') return guard(taskId, () => design(id, taskId, hint))
+    if (t.role === 'design') { patch(id, taskId, { status: 'checking' }); return guard(taskId, () => review(id, taskId)).then(() => kick(id)) } // 設計同意後卡住的只會是驗收
     if (n.startsWith('訂規格')) return spec(id)
     if (n.startsWith('自我檢查') || n.startsWith('修改')) return guard(taskId, () => check(id, taskId, hint))
     if (n.startsWith('串接')) return guard(taskId, () => joinUp(id, taskId))
@@ -396,7 +404,7 @@ ${rules(role)}`)
     return (f: Flow) => {
       if (!f.dev) return
       for (const t of f.dev.tasks) if (['coding', 'checking', 'queued'].includes(t.status)) {
-        const what = t.note?.startsWith('自我檢查') ? '自我檢查' : t.note?.includes('規格') ? '訂規格' : '寫程式'
+        const what = t.note?.startsWith('自我檢查') ? '自我檢查' : t.note?.includes('規格') ? '訂規格' : t.note?.includes('驗收') ? '驗收' : '寫程式'
         stuck(f.id, t.id, { ok: false, text: '', turns: 0, error: '做到一半後端重開過' }, what)
       }
     }

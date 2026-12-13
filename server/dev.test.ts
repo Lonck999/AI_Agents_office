@@ -42,7 +42,7 @@ describe('第 2 階段整段（假的 AI、本機 git）', () => {
 
     let flow: Flow = { id: 'p1', project: '記帳', stage: 'approved', dept: '工作', sort: { msgs: [] }, pm: { qa: [], requirements: '記帳' }, sa: { qa: [], feedback: [], rev: 1, plan: { stack: 'node', summary: 's', arch: 'a', flow: 'f' } }, cards: [], beats: [], updatedAt: '' }
     const proj = { id: 'p1', repo: { full: 'o/r', url: '' } } as unknown as Project
-    let running = 0, maxRunning = 0
+    let running = 0, maxRunning = 0, reviews = 0
     const prompts: string[] = []
     // 假的 AI：在自己的資料夾寫一個檔案，回報測試通過；後端比資料庫早做完自己的部分（要等）
     const coder = async (dir: string, prompt: string): Promise<CodeResult> => {
@@ -50,7 +50,7 @@ describe('第 2 階段整段（假的 AI、本機 git）', () => {
       const who = basename(dir)
       await sleep(who === 'db' ? 30 : 5)
       if (who === 'spec') { mkdirSync(join(dir, 'docs'), { recursive: true }); writeFileSync(join(dir, 'docs/spec.md'), '# spec') }
-      else if (prompt.includes('驗收')) { running--; return { ok: true, text: '{"ok": true, "summary": ""}', turns: 1 } }
+      else if (prompt.includes('請只讀程式碼驗收')) { running--; reviews++; return { ok: true, text: reviews === 1 ? '{"ok": false, "summary": "少了空清單提示"}' : '{"ok": true, "summary": ""}', turns: 1 } } // 第一次驗收退回
       else {
         const sub = ROLE_DIR[who as 'db'] || 'x'
         mkdirSync(join(dir, sub), { recursive: true })
@@ -89,5 +89,8 @@ describe('第 2 階段整段（假的 AI、本機 git）', () => {
     const files = execFileSync('git', ['-C', ws.mainOf('o/r'), 'ls-tree', '-r', '--name-only', 'feat/office-1'], { encoding: 'utf8' })
     for (const p of ['docs/spec.md', 'db/', 'server/', 'web/', 'docs/design/']) expect(files).toContain(p)
     expect(prompts.find(p => p.startsWith('fe:'))).toBeTruthy()
+    // 設計第一次驗收退回 → 前端照意見改 → 第二次驗收通過（以前這裡會卡死）
+    expect(reviews).toBe(2)
+    expect(flow.beats.filter(b => b.kind === 'visit' && b.actor === 'design' && b.target === 'fe').length).toBeGreaterThanOrEqual(2)
   }, 30000)
 })
