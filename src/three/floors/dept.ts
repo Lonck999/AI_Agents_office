@@ -11,6 +11,7 @@ import type { Build } from '../build'
 import { BD, BW, C, CLEAR, FROST, blend, cyl, emi, mat, put, rbox } from '../kit'
 import { makeBunny, makeChair, makeDesk, plant, rug } from '../models'
 import type { DeptRoom } from '../plan'
+import { taskScreen } from '../screen'
 
 const MAX = 24 // 一層最多 6 座隔間（有團隊的科室前排給團隊，承辦人最多 3 座）
 
@@ -40,7 +41,7 @@ export function floorDept(b: Build, g: THREE.Group, f: number, r: DeptRoom, i: n
   }
   if (!n && !withTeam) { plant(g, -2, 0, 1.3); plant(g, -8, -4, 1); plant(g, 4, 4, 1) } // 空樓層才擺；有團隊就不擺
   // 科室門面：色牌牆、白板、茶水間
-  if (withTeam) taskWall(b, g, f, r.name)
+  if (withTeam) taskWall(b, g, r.name)
   else put(g, rbox(6, 2.2, .12, mat(blend(r.color, 0xffffff, .15), .6)), -2, 2.2, -11.5)
   put(g, rbox(.1, 1.8, 3.6, mat(C.CHAR, .4)), -17.4, 2, 0); put(g, rbox(.02, 1.6, 3.4, emi(0xbcd3dc, .25), false), -17.34, 2, 0)
   put(g, rbox(1, 1, 6, mat(C.WHITE, .4)), 17.3, .5, 3.5); put(g, rbox(1.1, .08, 6.1, mat(C.MARBLE, .3)), 17.3, 1.03, 3.5)
@@ -48,7 +49,7 @@ export function floorDept(b: Build, g: THREE.Group, f: number, r: DeptRoom, i: n
   plant(g, -17, 10.6, 1); plant(g, 13.4, 10.6, 1); plant(g, -17, -10.6, .9)
   if (isLocal.value) chief(b, g, f, r.name)
   if (withTeam) team(b, g, f, r.name, glass, r.color)
-  b.signAt(g, -2, 3.7, -11.4, {
+  b.signAt(g, -2, withTeam ? 4.2 : 3.7, -11.4, { // 有任務牆時招牌掛高一點，別擋到螢幕
     f, go: id, text: r.name, n: r.items.length, team: isLocal.value ? teamSize(r.name) : 0, extra: Math.max(0, r.items.length - n),
     oldest: Math.max(0, ...r.items.map(waitH)), color: r.color,
   })
@@ -128,14 +129,10 @@ function team(b: Build, g: THREE.Group, f: number, dept: string, glass: THREE.Ma
 
 /** 色牌牆變成電視牆：黑框＋螢幕，上面列出 SA 拆的任務（誰、什麼、狀態） */
 const WALL_ROWS = 6
-function taskWall(b: Build, g: THREE.Group, f: number, dept: string) {
+function taskWall(b: Build, g: THREE.Group, dept: string) {
   put(g, rbox(6.2, 2.4, .14, mat(0x1d1f22, .4)), -2, 2.2, -11.5)
-  put(g, rbox(5.9, 2.1, .02, emi(0x24313a, .5), false), -2, 2.2, -11.42)
   const list = wallTasks(b.S.flows, dept)
   const rows = list.slice(0, WALL_ROWS).map(t => ({ who: ROLE_NAME[t.role], title: t.title, status: DEV_STATUS[t.status], st: t.status }))
-  b.boards.push({
-    key: 'w:' + dept, o: b.anchorAt(g, -2, 2.25, -11.3), f, more: Math.max(0, list.length - WALL_ROWS),
-    title: rows.length ? `任務牆・${list.filter(t => t.status === 'done').length}/${list.length} 完成` : '任務牆・還沒有任務',
-    rows,
-  })
+  const title = rows.length ? `任務牆・${list.filter(t => t.status === 'done').length}/${list.length} 完成` : '任務牆・還沒有任務'
+  put(g, taskScreen(5.9, 2.1, title, rows, Math.max(0, list.length - WALL_ROWS)), -2, 2.2, -11.42)
 }

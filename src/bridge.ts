@@ -27,7 +27,6 @@ export type LabelVM =
   | LabelBase & { type: 'door'; aria: string; state: string; text: string }
   | LabelBase & { type: 'role'; aria: string; text: string; icon: string }
   | LabelBase & { type: 'talk' }
-  | LabelBase & { type: 'board'; aria: string; title: string; rows: { who: string; title: string; status: string; st: string }[]; more: number }
 export const labels = shallowRef<LabelVM[]>([])
 // 樓層招牌太擠時的虛線引導線：SVG 由 LabelLayer 放，裡面的線由引擎每幀直接畫
 export const leaders: { el: SVGSVGElement | null } = { el: null }

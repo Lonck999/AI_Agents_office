@@ -64,7 +64,12 @@ export function mountOffice({ stage, store: S }: { stage: HTMLElement; store: St
   const nav: Nav = { go, openLounge: () => openLounge(), openBoard, openMine, openSend, openWall, openGate, lockNow, openArchive, openChief, openMeeting, openSort, openRole }
 
   function clearWorld() {
-    rig.world.traverse(o => { if (o instanceof THREE.Mesh) o.geometry.dispose() }) // 材質有快取共用，不丟
+    rig.world.traverse(o => { // 材質有快取共用，不丟；自己畫的（任務牆螢幕）才丟
+      if (!(o instanceof THREE.Mesh)) return
+      o.geometry.dispose()
+      const m = o.material as THREE.MeshBasicMaterial
+      if (m.userData?.own) { m.map?.dispose(); m.dispose() }
+    })
     rig.world.clear()
   }
   function layout() {

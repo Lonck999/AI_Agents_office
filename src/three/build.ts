@@ -46,7 +46,6 @@ export interface Walk {
 export interface RoleTag { key: string; o: THREE.Object3D; f: number; text: string; icon: string; aria: string; act?: () => void; tag: { el?: HTMLElement | null } }
 export interface TalkTag { key: string; o: THREE.Object3D; f: number; tag: { el?: HTMLElement | null } }
 /** 科室色牌牆上的任務清單 */
-export interface BoardTag { key: string; o: THREE.Object3D; f: number; title: string; rows: { who: string; title: string; status: string; st: string }[]; more: number }
 
 export interface Sign {
   o?: THREE.Object3D; f: number; text: string; sub?: string; go?: string; act?: () => void
@@ -67,7 +66,6 @@ export class Build {
   actors: Actor[] = []
   roles: RoleTag[] = []
   talks: TalkTag[] = []
-  boards: BoardTag[] = []
   /** 局長室的門：pivot 是門軸，target 是要轉到的角度（引擎每幀慢慢轉過去） */
   door: { pivot: THREE.Object3D; target: number } | null = null
 
