@@ -28,7 +28,7 @@ const nDone = computed(() => store.hostM.items.filter(a => a.status === 'confirm
       <div class="stats" aria-live="polite">
         <button v-if="waiting.length" class="merge-chip" type="button" @click="openWaiting"><b>{{ waiting.length }}</b>件請求合併</button>
         <span><b>{{ nDone }}</b>件結案</span>
-        <span><b>{{ nStaff }}</b>位承辦人在辦</span>
+        <span><b>{{ nStaff }}</b>件在辦</span>
       </div>
     </div>
     <div v-if="store.guestPreview" class="alert">

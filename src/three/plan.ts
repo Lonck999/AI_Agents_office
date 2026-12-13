@@ -7,7 +7,7 @@ export type FloorDef = { t: 'lobby' } | { t: 'boss' } | { t: 'garden' } | { t: '
 export interface Plan {
   floors: FloorDef[]
   name: Record<number, string> // 3F
-  desc: Record<number, string> // 學習・6 位承辦人
+  desc: Record<number, string> // 學習・6 件案子
   short: Record<number, string> // 學習
 }
 
@@ -29,7 +29,7 @@ export function buildPlan(host: Member, hostMine: boolean, depts: string[] = DEP
     const [desc, short] =
       F.t === 'lobby' ? ['服務大廳・交流區・咖啡廳', '大廳']
       : F.t === 'boss' ? ['局長室・會議室・檔案室', '局長']
-      : F.t === 'dept' ? [F.r.name + '・' + (team?.(F.r.name) ? team(F.r.name) + ' 位團隊・' : '') + F.r.items.length + ' 位承辦人', F.r.name]
+      : F.t === 'dept' ? [F.r.name + '・' + (team?.(F.r.name) ? team(F.r.name) + ' 位團隊・' : '') + F.r.items.length + ' 件案子', F.r.name]
       : ['空中花園・秘密花園・健身房', '花園']
     plan.desc[f] = desc
     plan.short[f] = short

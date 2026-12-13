@@ -41,7 +41,7 @@ async function remove(d: string) {
   const n = store.deptStaff(d)
   const msg = await store.removeDept(d)
   if (msg) err.value = msg
-  else office.toast(n ? `${d} 刪掉了，${n} 位承辦人搬到「其他」` : `${d} 刪掉了`)
+  else office.toast(n ? `${d} 刪掉了，${n} 件案子搬到「其他」` : `${d} 刪掉了`)
 }
 </script>
 
@@ -60,7 +60,7 @@ async function remove(d: string) {
     <li v-for="f in floors" :key="f.name" class="row">
       <span class="fl">{{ f.floor }}F</span>
       <span class="sw" :style="{ background: f.color }" aria-hidden="true" />
-      <span class="t">{{ f.name }}<span class="base">・{{ f.staff }} 位承辦人</span></span>
+      <span class="t">{{ f.name }}<span class="base">・{{ f.staff }} 件案子</span></span>
       <button v-if="!f.other" type="button" :class="{ fire: armed === f.name }" :aria-label="`刪除 ${f.name}`" @click="remove(f.name)">
         {{ armed !== f.name ? '刪除' : f.staff ? `確定刪除（${f.staff} 位搬到其他）` : '確定刪除' }}
       </button>
