@@ -83,7 +83,7 @@ describe('第 2 階段整段（假的 AI、本機 git）', () => {
     await dev.approveDesign('p1', designCard.taskId!)
     expect(byRole()).toMatchObject({ db: 'done', be: 'done', fe: 'done', design: 'done' })
     expect(flow.stage).toBe('pr-ask')
-    expect(flow.cards.some(c => c.action === 'push' && c.status === 'open')).toBe(true)
+    expect(flow.cards.filter(c => c.action === 'push').length).toBe(1) // 只收尾一次
     expect(maxRunning).toBeLessThanOrEqual(2)
     // 整合分支有規格和每個人的資料夾；前端的提示說設計還沒同意時先不要做畫面
     const files = execFileSync('git', ['-C', ws.mainOf('o/r'), 'ls-tree', '-r', '--name-only', 'feat/office-1'], { encoding: 'utf8' })

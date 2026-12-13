@@ -16,8 +16,8 @@ describe('寫程式的 AI 沙盒', () => {
     expect(args[args.indexOf('--max-turns') + 1]).toBe('50')
   })
   it('Bash 只開白名單：不能 push／commit／curl／rm', () => {
-    expect(BASH_ALLOW.every(x => /^Bash\((npm|npx|git (status|diff|log))/.test(x))).toBe(true)
-    expect(BASH_ALLOW.join()).not.toMatch(/push|commit|merge|curl|rm /)
+    expect(BASH_ALLOW.every(x => /^Bash\((npm|npx|git (status|diff|log|rm))/.test(x))).toBe(true)
+    expect(BASH_ALLOW.join()).not.toMatch(/push|commit|merge|curl|\(rm/) // 只有 git rm，沒有 rm
   })
   it('作業系統沙盒：只通 npm registry、讀不到憑證和 API key', () => {
     const s = sandboxSettings('/x/data').sandbox

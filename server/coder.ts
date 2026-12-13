@@ -15,6 +15,7 @@ export const BASH_ALLOW = [
   'npm install', 'npm install:*', 'npm ci', 'npm test', 'npm test:*', 'npm run test', 'npm run test:*', 'npm run build', 'npm run build:*',
   'npm run lint', 'npm run lint:*', 'npx vitest:*', 'npx tsc:*',
   'git status', 'git status:*', 'git diff', 'git diff:*', 'git log', 'git log:*',
+  'git rm:*', // 刪檔只能用 git rm（rm 被擋）：只動得到自己的 worktree，後端 commit 前看得到
 ].map(c => `Bash(${c})`)
 
 /** 沙盒裡的指令讀不到的地方：帳號憑證、AI 登入、這個 app 的私人資料 */

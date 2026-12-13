@@ -97,7 +97,7 @@ ${f.pm.requirements || '（沒有）'}`
   function rules(role: DevRole) {
     return `工作規則：
 - 你在一個 git worktree 裡（目前目錄）。不要 commit、不要 push，後端會幫你 commit。
-- 你能用的指令只有：npm install／ci／test／run build／run test／run lint、npx vitest、npx tsc、git status／diff／log。網路只通 npm。不能用 cd，要在子資料夾跑就用 --prefix，例如 npm test --prefix ${ROLE_DIR[role]}。
+- 你能用的指令只有：npm install／ci／test／run build／run test／run lint、npx vitest、npx tsc、git status／diff／log，要刪檔用 git rm（不能用 rm）。網路只通 npm。不能用 cd，要在子資料夾跑就用 --prefix，例如 npm test --prefix ${ROLE_DIR[role]}。
 - 你只負責 ${ROLE_DIR[role]}/ 這個資料夾（docs/ 可以加說明）。不要改別人的資料夾，缺東西就在回報裡寫出來。
 - 規格在 docs/spec.md，一定要照規格做；設計稿在 docs/design/（有的話）。
 - 回覆用台灣繁體中文。最後一行只輸出 JSON：{"tests": "pass" 或 "fail" 或 "none", "summary": "一句話說你做了什麼"}`
@@ -212,7 +212,8 @@ ${rules('design')}`)
     const g = c.get(id)!
     const d = taskOf(g, 'design'), fe = taskOf(g, 'fe')
     if (d && d.status === 'checking' && fe?.status === 'done') await guard(d.id, () => review(id, d.id))
-    if (g.dev!.tasks.every(t => t.status === 'done') && g.stage === 'dev') await finish(id)
+    const h = c.get(id)! // 驗收完要重讀：驗收裡面可能已經收尾過了
+    if (h.dev!.tasks.every(t => t.status === 'done') && h.stage === 'dev') await guard('finish:' + id, () => finish(id))
   }
   /** 同一件工作同時只跑一條；但自己這條流程裡再進來（例如前端做完 → 設計驗收 → 退回前端修改）要放行，不然會卡死 */
   const owned = new AsyncLocalStorage<Set<string>>()
@@ -375,6 +376,7 @@ ${rules(role)}`)
 
   // ---------- 收尾：全部合回整合分支，請局長同意 push 並開 PR ----------
   async function finish(id: string) {
+    if (c.get(id)?.stage !== 'dev') return // 已經收尾過
     const f = c.get(id)!, full = repoOf(f), dir = await c.ws.worktree(full, 'spec', f.dev!.branch)
     for (const role of ORDER) {
       if (!taskOf(f, role)) continue
