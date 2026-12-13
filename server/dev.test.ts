@@ -77,7 +77,9 @@ describe('第 2 階段整段（假的 AI、本機 git）', () => {
     expect(byRole()).toMatchObject({ db: 'done', be: 'done', fe: 'waiting', design: 'waiting' })
     // 後端先做完自己的部分 → 走去跟資料庫說「先等你」；資料庫做完 → 走去通知後端
     const visits = flow.beats.filter(b => b.kind === 'visit').map(b => `${b.actor}>${b.target}`)
-    expect(visits.slice(0, 4)).toEqual(['sa>design', 'sa>db', 'sa>be', 'sa>fe']) // SA 依序分工作
+    const saTrip = flow.beats.filter(b => b.actor === 'sa' && b.kind === 'visit')
+    expect(saTrip.length).toBe(1) // SA 一趟分完，不是每個人來回一次
+    expect(saTrip[0].targets).toEqual(['design', 'db', 'be', 'fe'])
     expect(visits).toContain('be>db'); expect(visits).toContain('db>be')
 
     await dev.approveDesign('p1', designCard.taskId!)

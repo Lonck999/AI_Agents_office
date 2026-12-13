@@ -67,3 +67,16 @@ describe('工作流程', () => {
     expect(wallTasks([{ ...f, stage: 'pr' }], '工作')).toEqual([])
   })
 })
+
+describe('一趟找好幾位', () => {
+  it('SA 起身一次，依序跟每個人講話，最後才走回座位坐下', () => {
+    const legs = legsFor({ id: 'b', at: '', dept: '工作', actor: 'sa', kind: 'visit', target: 'design', targets: ['design', 'db', 'be', 'fe'] })
+    expect(legs.filter(l => l.talk).map(l => l.face)).toEqual(['design', 'db', 'be', 'fe'])
+    expect(legs.filter(l => l.chair === 'move').length).toBe(2) // 只起身、坐下各一次
+    const end = legs[legs.length - 1].path.at(-1)!
+    expect(end).toEqual(SEAT.sa)
+    // 走路的每一段接著上一段的終點走（不會瞬移）；起身／坐下那兩段本來就是站在椅子前、坐回拉開的椅子
+    const walk = legs.filter(l => l.talk || l === legs[legs.length - 3])
+    for (let i = 1; i < walk.length; i++) expect(walk[i].path[0]).toEqual(walk[i - 1].path.at(-1))
+  })
+})

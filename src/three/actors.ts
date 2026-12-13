@@ -77,14 +77,15 @@ export function stepActors(list: Actor[], now: number, t: number) {
     body.position.set(p.x, a.homeY + (walking ? Math.abs(Math.sin(t * 9)) * .08 : 0), p.z)
     if (walking) { body.rotation.y = p.rot; body.rotation.z = Math.sin(t * 9) * .05 }
     else if (sitting) { body.rotation.y = a.homeRot; body.rotation.z = 0 }
-    else { body.rotation.z = 0; if (p.leg.talk && cur.b.target) body.rotation.y = Math.atan2(SEAT[cur.b.target][0] - p.x, SEAT[cur.b.target][1] - p.z) }
+    const face = p.leg.face || cur.b.target // 這一段在跟誰講話（一趟找好幾位時每段不同）
+    if (!walking && !sitting) { body.rotation.z = 0; if (p.leg.talk && face) body.rotation.y = Math.atan2(SEAT[face][0] - p.x, SEAT[face][1] - p.z) }
     // 圖示：想問題時 ❓、到交流區 ❗、講話時兩人中間 💬
     const asking = cur.b.ask && p.i === 0 && !p.walking && p.leg.path.length === 1
     const talking = !!p.leg.talk && !p.walking
     setIcon(a, asking || (cur.b.ask && p.walking && p.leg.talk) ? '❓' : inLobby && !p.walking ? '❗' : '')
     show(a.talkTag.el, talking)
-    if (talking && cur.b.target) {
-      const [tx, tz] = SEAT[cur.b.target]
+    if (talking && face) {
+      const [tx, tz] = SEAT[face]
       a.talk.position.set((p.x + tx) / 2, 2.7, (p.z + tz) / 2)
     }
   }

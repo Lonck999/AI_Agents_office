@@ -122,8 +122,8 @@ ${context(f)}
 {"hasUI": true, "tasks": [{"role": "design", "title": "短標題", "detail": "要做什麼"}, {"role": "db", ...}, {"role": "be", ...}, {"role": "fe", ...}]}`)
     const g = c.get(id)!
     const tasks = normalizeTasks(r.tasks, r.hasUI !== false)
-    // SA 依序走去分給設計、資料庫、後端、前端（💬），一個接一個
-    tasks.forEach((t, i) => c.beat(g, { actor: 'sa', kind: 'visit', target: t.role }, i * 16e3))
+    // SA 起身一趟，依序走去分給設計、資料庫、後端、前端（💬），全部講完才回座位
+    if (tasks.length) c.beat(g, { actor: 'sa', kind: 'visit', target: tasks[0].role, targets: tasks.map(t => t.role) }) // 一趟依序交代完每個人才回座位
     c.save({ ...g, busy: undefined, dev: { ...g.dev!, tasks, design: tasks.some(t => t.role === 'design') ? 'todo' : 'approved' } })
     // 設計和訂規格同時開始
     const jobs: Promise<unknown>[] = [spec(id)]
@@ -307,7 +307,8 @@ ${rules(role)}`)
     patch(id, taskId, { status: 'done', note: '完成', doneAt: now() })
     const g = c.get(id)!, t = task(id, taskId)!
     // 做完了：走去通知在等自己的人（💬），對方就可以來串接
-    for (const w of g.dev!.tasks.filter(x => x.waitFor === t.role && x.status === 'waiting')) c.beat(g, { actor: t.role, kind: 'visit', target: w.role })
+    const waiters = g.dev!.tasks.filter(x => x.waitFor === t.role && x.status === 'waiting').map(x => x.role)
+    if (waiters.length) c.beat(g, { actor: t.role, kind: 'visit', target: waiters[0], targets: waiters }) // 有好幾個人在等就一趟通知完
     c.save(g)
     await kick(id)
   }

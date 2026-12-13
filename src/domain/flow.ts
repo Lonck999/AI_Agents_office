@@ -32,7 +32,7 @@ export type Pt = [number, number]
  * 一段行程。speed：這段的速度（預設 SPEED）；chair：椅子在哪——'move' 跟著身體（坐著連人帶椅滑）、
  * 'out' 停在拉開的位置（人站起來了），沒寫就在原位
  */
-export interface Leg { path: Pt[]; wait: number; floor: 'home' | 'lobby'; talk?: boolean; speed?: number; chair?: 'move' | 'out' }
+export interface Leg { path: Pt[]; wait: number; floor: 'home' | 'lobby'; talk?: boolean; speed?: number; chair?: 'move' | 'out'; face?: FlowRole /* 這一段在跟誰講話 */ }
 export const SPEED = 1.6 // 每秒幾格
 export const BEAT_MAX_AGE = 120e3 // 太舊的 beat（例如重新整理之前的）就不播
 

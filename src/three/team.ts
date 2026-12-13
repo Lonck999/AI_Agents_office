@@ -54,22 +54,36 @@ function route(from: FlowRole, to: FlowRole): Pt[] {
     return [a[0], [b[1][0], b[1][1] + .2]]
   }
   if (pa === pb) return [a[0], a[1], b[1]] // 同一座不同排：橫走到兩張桌子中間的空隙再過去
-  return [...a, [pa[0], AISLE], [pb[0], AISLE], ...b]
+  return [a[0], a[1], [pa[0], AISLE], [pb[0], AISLE], b[1]] // 跨隔間：走到中線，沿中線出去、走道、沿中線進來（不繞回隔間中間）
+}
+/** 站在 a 旁邊講完，走去 b 旁邊（從兩排桌子中間的走道走，不穿過桌子） */
+function hop(from: Pt, a: FlowRole, b: FlowRole): Pt[] {
+  const pa = POD_OF[a], pb = POD_OF[b]
+  const sb: Pt = [pb[0], pb[1] + DESK_OFF[SEAT_SLOT[b]][1] + .3]
+  if (pa === pb) return [from, sb] // 同一座：沿著中間走道直走
+  return [from, [pa[0], AISLE], [pb[0], AISLE], sb] // 站的位置都在隔間中線上：沿中線出去、走道、沿中線進來
 }
 const toElev = (r: FlowRole): Pt[] => [...out(r), [POD_OF[r][0], AISLE], [14, AISLE], ELEV]
 
 /** 這個 beat 的行程 */
 export function legsFor(b: Beat): Leg[] {
   const home = SEAT[b.actor]
-  if (b.kind === 'visit' && b.target) {
-    const path = route(b.actor, b.target)
-    return [
+  const ts = b.targets?.length ? b.targets : b.target ? [b.target] : []
+  if (b.kind === 'visit' && ts.length) {
+    // 一趟依序找每一位：起身 → 第一位 → 第二位 → … → 最後一位 → 走回座位坐下
+    const legs: Leg[] = [
       ...(b.ask ? [{ path: [home], wait: 1.8, floor: 'home' as const }] : []), // 坐著先冒 ❓ 想一下
       ...getUp(b.actor),
-      { path, wait: 4, floor: 'home', talk: true, chair: 'out' },
-      { path: path.slice().reverse(), wait: 0, floor: 'home', chair: 'out' },
-      ...sitDown(b.actor),
     ]
+    let at: Pt | null = null
+    ts.forEach((t, i) => {
+      const path: Pt[] = at ? hop(at, ts[i - 1], t) : route(b.actor, t)
+      legs.push({ path, wait: 4, floor: 'home', talk: true, chair: 'out', face: t })
+      at = path[path.length - 1]
+    })
+    const back = route(b.actor, ts[ts.length - 1]).slice().reverse()
+    legs.push({ path: back, wait: 0, floor: 'home', chair: 'out' }, ...sitDown(b.actor))
+    return legs
   }
   const p = toElev(b.actor)
   return [

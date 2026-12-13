@@ -109,7 +109,9 @@ export interface FlowCard {
   taskId?: string
 }
 /** 一段動畫：角色走去找另一個角色（visit），或下樓到交流區留言（lounge） */
-export interface Beat { id: string; at: string; dept: string; actor: FlowRole; kind: 'visit' | 'lounge'; target?: FlowRole; ask?: boolean }
+export interface Beat { id: string; at: string; dept: string; actor: FlowRole; kind: 'visit' | 'lounge'; target?: FlowRole; ask?: boolean
+  /** 一趟依序找好幾位（例如 SA 分工作給每個人），全部講完才回座位；有它時 target 是第一位 */
+  targets?: FlowRole[] }
 export interface Flow {
   id: string // = 專案 id
   project: string
