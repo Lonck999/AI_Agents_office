@@ -8,7 +8,8 @@ export const hasTeam = (dept: string | undefined) => !!dept && TEAM_DEPTS.includ
 /** 科室固定的團隊角色（不含科長） */
 export const TEAM_ROLES: readonly FlowRole[] = ['pm', 'sa', 'design', 'db', 'be', 'fe']
 /** 本機版每層固定的 AI 角色數：科長＋團隊 */
-export const teamSize = (dept: string) => 1 + (hasTeam(dept) ? TEAM_ROLES.length : 0)
+/** 科長＋團隊；沒團隊回 0（不顯示「1 位團隊」，那 1 位只是科長） */
+export const teamSize = (dept: string) => (hasTeam(dept) ? 1 + TEAM_ROLES.length : 0)
 
 /** 交流區最上面的卡片：還沒回的在前面（舊的先） */
 export function openCards(flows: Flow[]): FlowCard[] {
