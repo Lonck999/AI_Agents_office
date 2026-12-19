@@ -91,9 +91,27 @@ export interface DevTask {
   status: DevStatus
   /** 等誰做完才能串接 */
   waitFor?: DevRole
+  /** 屬於哪個小功能（設計是整個專案一份，沒有這個欄位） */
+  slice?: string
   /** 最近改了哪些檔案、測試結果（點角色看） */
   files?: string[]; test?: { ok: boolean; out: string; at: string }
   tries?: number; note?: string; startedAt?: string; doneAt?: string
+}
+/** SA 切出來的小功能：從資料庫到畫面一次做完，能單獨展示、單獨測試；一個做完才做下一個 */
+export interface DevSlice {
+  id: string; title: string
+  /** 做完後使用者可以做到什麼、怎麼展示 */
+  delivers: string; demo: string
+  /** 驗收條件（每條至少一個測試） */
+  accept: string[]
+  /** 要等哪幾個小功能先完成 */
+  blockedBy: string[]
+  status: 'todo' | 'doing' | 'done'
+  /** 設計驗收過了 */
+  reviewed?: boolean
+  /** 合回整合分支後，後端跑全部測試的結果 */
+  test?: { ok: boolean; out: string; at: string }
+  doneAt?: string
 }
 export interface FlowCard {
   id: string; flowId: string; dept: string; from: FlowRole
@@ -104,8 +122,8 @@ export interface FlowCard {
   at: string; answeredAt?: string
   /** 哪一輪問的（同一輪全部回完才往下走） */
   round: string
-  /** 按「同意」要做的事：沒寫＝同意架構；design＝同意設計；continue＝讓卡住／超過上限的任務繼續；push＝push 並開 PR */
-  action?: 'design' | 'continue' | 'push'
+  /** 按「同意」要做的事：沒寫＝同意架構；slices＝同意切法；design＝同意設計；continue＝讓卡住／超過上限的任務繼續；push＝push 並開 PR */
+  action?: 'slices' | 'design' | 'continue' | 'push'
   taskId?: string
 }
 /** 一段動畫：角色走去找另一個角色（visit），或下樓到交流區留言（lounge） */
@@ -121,7 +139,7 @@ export interface Flow {
   pm: { qa: { q: string; a: string }[]; requirements?: string }
   sa: { qa: { q: string; a: string }[]; feedback: string[]; rev: number; plan?: { stack: string; summary: string; arch: string; flow: string } }
   /** 第 2 階段：整合分支和任務 */
-  dev?: { branch: string; tasks: DevTask[]; spec?: boolean; design?: 'todo' | 'review' | 'approved'; pr?: string }
+  dev?: { branch: string; tasks: DevTask[]; /** 小功能（照先後順序）和現在做到哪一個；舊資料沒有，整個專案當成一個 */ slices?: DevSlice[]; slice?: string; /** 重切時要給 SA 看的上一版和意見 */ sliceAsk?: string; spec?: boolean; design?: 'todo' | 'review' | 'approved'; pr?: string }
   cards: FlowCard[]
   beats: Beat[]
   busy?: string // 後端正在做什麼（給畫面顯示「SA 規劃中…」）

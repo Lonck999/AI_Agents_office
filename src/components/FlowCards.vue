@@ -19,8 +19,8 @@ const sending = ref('')
 const err = ref('')
 
 // 同意鈕和回覆提示：依卡片要局長決定的事
-const OK_TEXT = { plan: '同意', design: '同意設計', continue: '讓他繼續', push: '同意 push 並開 PR' }
-const HINT = { plan: '要改的地方（寫了就是不同意，SA 會照著改）', design: '要改的地方（寫了就是不同意，設計會照著改）', continue: '給他的提示（寫了會帶著提示再試一次）', push: '不同意的原因（寫了就先不 push）' }
+const OK_TEXT = { plan: '同意', slices: '照這樣切，開工', design: '同意設計', continue: '讓他繼續', push: '同意 push 並開 PR' }
+const HINT = { plan: '要改的地方（寫了就是不同意，SA 會照著改）', slices: '太粗、太細、順序不對？（寫了就是不同意，SA 會重切）', design: '要改的地方（寫了就是不同意，設計會照著改）', continue: '給他的提示（寫了會帶著提示再試一次）', push: '不同意的原因（寫了就先不 push）' }
 const who = (c: FlowCard) => `${c.dept}科 ${ROLE_NAME[c.from]}`
 const project = (c: FlowCard) => store.flows.find(f => f.id === c.flowId)?.project || ''
 

@@ -15,7 +15,7 @@ const waitName = computed(() => (cur.value?.task.waitFor ? ROLE_NAME[cur.value.t
 
 <template>
   <h3 id="sheetTitle">{{ dept }}科 {{ ROLE_NAME[role] }}</h3>
-  <p v-if="!mine.length" class="hint">現在沒有任務。架構同意後，SA 會把工作拆給大家。</p>
+  <p v-if="!mine.length" class="hint">現在沒有任務。架構同意後，SA 會切成小功能分給大家。</p>
   <template v-else>
     <section v-if="cur" class="role-now">
       <h4>現在：{{ cur.task.title }} <span class="st" :class="cur.task.status">{{ DEV_STATUS[cur.task.status] }}</span></h4>

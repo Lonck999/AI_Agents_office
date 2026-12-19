@@ -32,8 +32,8 @@ function fail(msg: string): never { throw new Error(msg) }
 const MAX_ROUNDS = 4 // 同一件事最多來回幾輪，避免 AI 一直問
 
 /** 叫 AI 回 JSON（會多包文字或 ``` 也沒關係） */
-async function askJSON<T>(cfg: Config, prompt: string): Promise<T> {
-  const text = await sample(cfg, prompt + '\n\n只回一個 JSON，不要加任何其他文字或 ```。', undefined, { timeout: 600000, maxTokens: 4096 })
+async function askJSON<T>(cfg: Config, prompt: string, maxTokens = 4096): Promise<T> {
+  const text = await sample(cfg, prompt + '\n\n只回一個 JSON，不要加任何其他文字或 ```。', undefined, { timeout: 600000, maxTokens })
   const s = text.indexOf('{'), e = text.lastIndexOf('}')
   if (s < 0 || e <= s) fail('AI 的回覆不是約定的格式')
   try { return JSON.parse(text.slice(s, e + 1)) } catch { return fail('AI 的回覆不是約定的格式') }
@@ -70,7 +70,7 @@ export function createFlows(d: FlowDeps) {
     const round = rid()
     for (const text of texts) f.cards.push({ id: rid(), flowId: f.id, dept: f.dept || '', from, kind, text, status: 'open', at: now(), round, ...extra })
   }
-  const dev = createDev({ get, save, beat, cards, project, config: d.config, askJSON: p => askJSON(d.config(), p), dataDir: d.dataDir, ws: d.ws, coder: d.coder, verify: d.verify })
+  const dev = createDev({ get, save, beat, cards, project, config: d.config, askJSON: p => askJSON(d.config(), p, 16000), dataDir: d.dataDir, ws: d.ws, coder: d.coder, verify: d.verify })
   /** 第 2 階段的步驟在背景跑（不佔專案的步驟佇列，三個人要能同時寫）；出錯記在流程上 */
   function bg(id: string, label: string, fn: () => Promise<unknown>) {
     const f = get(id); if (f && label) save({ ...f, busy: label, error: undefined })
@@ -256,6 +256,7 @@ ${answered.map((c, i) => `${i + 1}. ${c.text}\n   局長：${c.answer}`).join('\
     if (c.status !== 'open') fail('這張卡片已經回過了')
     if (!text.trim()) fail('要寫回覆')
     c.status = 'answered'; c.answer = text.trim().slice(0, 2000); c.answeredAt = now()
+    if (c.action === 'slices') { save(f); return bg(f.id, 'SA 照你的意見重切小功能…', () => dev.start(f.id, c.answer!)) }
     if (c.action === 'design') { save(f); return bg(f.id, '', () => dev.design(f.id, c.taskId!, c.answer!)) } // 設計照意見改
     if (c.action === 'continue') { save(f); return bg(f.id, '', () => dev.resume(f.id, c.taskId!, c.answer!)) } // 帶著提示再試
     if (c.action === 'push') { save(f); return } // 不同意 push：先停在這裡，按「再試一次」會重新請示
@@ -280,6 +281,7 @@ ${answered.map((c, i) => `${i + 1}. ${c.text}\n   局長：${c.answer}`).join('\
     const c = f.cards.find(x => x.id === cardId)!
     if (c.kind !== 'approval' || c.status !== 'open') fail('這張卡片不能同意')
     c.status = 'approved'; c.answeredAt = now()
+    if (c.action === 'slices') { save(f); return bg(f.id, '', () => dev.approveSlices(f.id)) }
     if (c.action === 'design') { save(f); return bg(f.id, '', () => dev.approveDesign(f.id, c.taskId!)) }
     if (c.action === 'continue') { save(f); return bg(f.id, '', () => dev.resume(f.id, c.taskId!)) }
     if (c.action === 'push') { save(f); return bg(f.id, '正在 push 並開 PR…', () => dev.push(f.id)) }
