@@ -23,6 +23,7 @@ export interface FlowDeps {
   ws: Workspace
   /** 測試用：換掉寫程式的 AI */
   coder?: DevCtx['coder']
+  verify?: DevCtx['verify']
 }
 
 const now = () => new Date().toISOString()
@@ -69,7 +70,7 @@ export function createFlows(d: FlowDeps) {
     const round = rid()
     for (const text of texts) f.cards.push({ id: rid(), flowId: f.id, dept: f.dept || '', from, kind, text, status: 'open', at: now(), round, ...extra })
   }
-  const dev = createDev({ get, save, beat, cards, project, config: d.config, askJSON: p => askJSON(d.config(), p), dataDir: d.dataDir, ws: d.ws, coder: d.coder })
+  const dev = createDev({ get, save, beat, cards, project, config: d.config, askJSON: p => askJSON(d.config(), p), dataDir: d.dataDir, ws: d.ws, coder: d.coder, verify: d.verify })
   /** 第 2 階段的步驟在背景跑（不佔專案的步驟佇列，三個人要能同時寫）；出錯記在流程上 */
   function bg(id: string, label: string, fn: () => Promise<unknown>) {
     const f = get(id); if (f && label) save({ ...f, busy: label, error: undefined })

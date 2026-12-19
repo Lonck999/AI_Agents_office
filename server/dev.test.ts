@@ -43,10 +43,10 @@ describe('第 2 階段整段（假的 AI、本機 git）', () => {
     let flow: Flow = { id: 'p1', project: '記帳', stage: 'approved', dept: '工作', sort: { msgs: [] }, pm: { qa: [], requirements: '記帳' }, sa: { qa: [], feedback: [], rev: 1, plan: { stack: 'node', summary: 's', arch: 'a', flow: 'f' } }, cards: [], beats: [], updatedAt: '' }
     const proj = { id: 'p1', repo: { full: 'o/r', url: '' } } as unknown as Project
     let running = 0, maxRunning = 0, reviews = 0
-    const prompts: string[] = []
+    const prompts: string[] = [], full: string[] = [], verified: string[] = []
     // 假的 AI：在自己的資料夾寫一個檔案，回報測試通過；後端比資料庫早做完自己的部分（要等）
     const coder = async (dir: string, prompt: string): Promise<CodeResult> => {
-      running++; maxRunning = Math.max(maxRunning, running); prompts.push(basename(dir) + ':' + prompt.slice(0, 40))
+      full.push(prompt); running++; maxRunning = Math.max(maxRunning, running); prompts.push(basename(dir) + ':' + prompt.slice(0, 40))
       const who = basename(dir)
       await sleep(who === 'db' ? 30 : 5)
       if (who === 'spec') { mkdirSync(join(dir, 'docs'), { recursive: true }); writeFileSync(join(dir, 'docs/spec.md'), '# spec') }
@@ -65,7 +65,7 @@ describe('第 2 階段整段（假的 AI、本機 git）', () => {
       beat: (f, b) => { f.beats.push({ id: rid(), at: '', dept: '工作', ...b } as Beat) },
       cards: (f, from, texts, kind = 'question', extra = {}) => { for (const text of texts) f.cards.push({ id: rid(), flowId: f.id, dept: '工作', from, kind, text, status: 'open', at: '', round: 'r', ...extra } as FlowCard) },
       askJSON: async <T,>() => ({ hasUI: true, tasks: [{ role: 'db', title: '資料表', detail: '' }, { role: 'be', title: 'API', detail: '' }, { role: 'fe', title: '畫面', detail: '' }, { role: 'design', title: '線框', detail: '' }] }) as T,
-      dataDir: join(d, 'data'), ws, coder,
+      dataDir: join(d, 'data'), ws, coder, verify: async (dir, sub) => { verified.push(sub); return basename(dir) === 'be' && verified.filter(x => x === sub).length === 1 ? { ok: false, out: '1 failed' } : { ok: true, out: 'ok' } },
     })
 
     await dev.start('p1')
@@ -86,6 +86,9 @@ describe('第 2 階段整段（假的 AI、本機 git）', () => {
     expect(byRole()).toMatchObject({ db: 'done', be: 'done', fe: 'done', design: 'done' })
     expect(flow.stage).toBe('pr-ask')
     expect(flow.cards.filter(c => c.action === 'push').length).toBe(1) // 只收尾一次
+    // AI 每次都說 pass，但後端自己跑沒過 → 帶著測試輸出退回去改
+    expect(verified.filter(x => x === 'server').length).toBeGreaterThanOrEqual(2)
+    expect(full.some(p => p.includes('1 failed'))).toBe(true)
     expect(maxRunning).toBeLessThanOrEqual(2)
     // 整合分支有規格和每個人的資料夾；前端的提示說設計還沒同意時先不要做畫面
     const files = execFileSync('git', ['-C', ws.mainOf('o/r'), 'ls-tree', '-r', '--name-only', 'feat/office-1'], { encoding: 'utf8' })

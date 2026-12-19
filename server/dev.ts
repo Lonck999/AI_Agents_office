@@ -2,7 +2,7 @@
 //   規則（會議紀錄「工作科第 2 階段的細節」）：
 //   - 不用串接的部分各寫各的；要串接的，先做完的人去跟還沒做完的人說「先等你」，對方做完再通知他來串接
 //   - 同時最多 2 個 AI 在跑，其他人排隊；每次最多 15 分鐘或 50 步，超過就到交流區問要不要繼續
-//   - 自我檢查最多 3 次，還不過就到交流區問局長
+//   - 自我檢查最多 3 次，還不過就到交流區問局長；過不過看後端自己跑的測試（verify.ts），不看 AI 回報的
 //   - commit、merge 由後端做；push 和開 PR 前要局長同意
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { ROLE_NAME } from '../src/domain/flow.ts'
@@ -10,6 +10,7 @@ import type { Beat, DevRole, DevTask, Flow, FlowCard, FlowRole, Project } from '
 import type { Config } from './config.ts'
 import { code, LIMITS, type CodeResult } from './coder.ts'
 import { run } from './run.ts'
+import { createVerify, type Verify } from './verify.ts'
 import { ROLE_BRANCH, type Workspace } from './workspace.ts'
 
 export interface DevCtx {
@@ -24,12 +25,19 @@ export interface DevCtx {
   ws: Workspace
   /** 測試用：換掉真的 AI */
   coder?: (dir: string, prompt: string) => Promise<CodeResult>
+  /** 測試用：換掉真的跑測試 */
+  verify?: Verify
 }
 
 /** 每個角色負責的資料夾（避免三個人同時改到同一個檔案） */
 export const ROLE_DIR: Record<DevRole, string> = { design: 'docs/design', db: 'db', be: 'server', fe: 'web' }
 const ORDER: DevRole[] = ['db', 'be', 'fe', 'design']
 const MAX_CHECK = 3
+/** 什麼才算有用的測試（做法參考 mattpocock/skills 的 tdd，MIT） */
+const TEST_RULES = `測試要求：
+- 先寫會失敗的測試，再寫剛好讓它通過的程式；一次一個行為
+- 從公開的介面測行為（API、畫面上看得到的結果），不要測內部函式或 mock 自己的模組
+- 預期值寫死成已知的正確答案（來自規格），不要用跟程式一樣的算法再算一次`
 const now = () => new Date().toISOString()
 const rid = () => Math.random().toString(36).slice(2, 10)
 function fail(msg: string): never { throw new Error(msg) }
@@ -72,6 +80,8 @@ export function normalizeTasks(raw: unknown, hasUI: boolean): DevTask[] {
 
 export function createDev(c: DevCtx) {
   const slots = createSlots(2)
+  const testSlots = createSlots(2) // 跑測試不佔 AI 的名額，但也不要一次全開
+  const runTests = c.verify || createVerify(c.dataDir)
   const ai = (dir: string, prompt: string) => (c.coder ? c.coder(dir, prompt) : code(c.config(), c.dataDir, dir, prompt))
   const repoOf = (f: Flow) => c.project(f)?.repo?.full || fail('這個專案還沒有 repo')
 
@@ -284,21 +294,23 @@ ${rules(role)}`)
       const res = await slots.run(() => patch(id, taskId, { status: 'queued', note: '排隊等自我檢查' }), () => {
         patch(id, taskId, { status: 'checking', note: `自我檢查（第 ${i + 1} 次）`, tries: i + 1 })
         return ai(dir, `你是「${f.dept}科」的${ROLE_NAME[role]}工程師，工作寫完了，現在自我檢查 ${ROLE_DIR[role]}/：
-1. npm run build --prefix ${ROLE_DIR[role]} 和 npm test --prefix ${ROLE_DIR[role]} 都要過（沒有測試就補上）
+1. npm run build --prefix ${ROLE_DIR[role]} 和 npm test --prefix ${ROLE_DIR[role]} 都要過。後端會自己再跑一次，沒有測試或沒過都不算完成
 2. 有沒有重複的程式、能抽成元件或函式的地方
 3. 有沒有違反 docs/spec.md 的地方
 4. 防呆：輸入驗證、API 錯誤處理、重複送出、邊界情況（空值、超長、0、負數）
+${TEST_RULES}
 發現問題就直接改好，改完重跑第 1 步。
-${hint ? `\n局長給的提示：${hint}\n` : ''}
+${hint ? `\n一定要處理：${hint}\n` : ''}
 ${rules(role)}`)
       })
       if (res.limit || !res.ok) return stuck(id, taskId, res, '自我檢查')
       const sha = await c.ws.commit(dir, f.dept || '', ROLE_NAME[role], `${t.title}：自我檢查`)
-      const j = lastJSON(res.text)
-      const ok = j.tests === 'pass' || j.tests === 'none'
-      patch(id, taskId, { test: { ok, out: res.text.slice(-1500), at: now() }, files: sha ? await c.ws.changed(dir) : task(id, taskId)?.files })
-      if (ok) return done(id, taskId)
-      hint = ''
+      patch(id, taskId, { note: `自我檢查（第 ${i + 1} 次）：後端在跑測試` })
+      const v = await testSlots.run(() => {}, () => runTests(dir, ROLE_DIR[role]))
+      patch(id, taskId, { test: { ok: v.ok, out: v.out, at: now() }, files: sha ? await c.ws.changed(dir) : task(id, taskId)?.files })
+      if (v.ok) return done(id, taskId)
+      if (v.broken) return stuck(id, taskId, { ok: false, text: '', turns: 0, error: v.out }, '自我檢查')
+      hint = `後端跑測試沒過：\n${v.out}`
     }
     return stuck(id, taskId, { ok: false, text: '', turns: 0, error: `自我檢查 ${MAX_CHECK} 次測試還是沒過` }, '自我檢查')
   }

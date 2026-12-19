@@ -1,7 +1,7 @@
 // 第 2 階段的工作資料夾：data/work/<repo>/main 是 clone，每個角色一個 git worktree（data/work/<repo>/<角色>）
 //   規格先 commit 到整合分支，各角色從整合分支開自己的分支；commit、merge 都由這裡做（AI 不碰 git 寫入）
 //   commit 的作者固定用「<科室>科 <角色>」和不存在的信箱，不會用到使用者自己的 git 設定和 email
-import { existsSync, mkdirSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { DevRole } from '../src/domain/types.ts'
 import { run } from './run.ts'
@@ -34,6 +34,10 @@ export function createWorkspace(dataDir: string) {
         const r = await run('gh', ['repo', 'clone', full, main], { timeout: 300000 })
         if (!r.ok) throw new Error('clone 失敗：' + (r.err || r.out).trim().slice(0, 300))
       }
+      // 每個 worktree 都會裝套件：專案就算忘了寫 .gitignore 也不要 commit 進去
+      const ex = join(main, '.git', 'info', 'exclude')
+      mkdirSync(join(main, '.git', 'info'), { recursive: true })
+      if (!existsSync(ex) || !/^node_modules\/$/m.test(readFileSync(ex, 'utf8'))) appendFileSync(ex, '\nnode_modules/\n')
       await must(main, ['fetch', 'origin'])
       const has = (await git(main, ['rev-parse', '--verify', '--quiet', integration])).ok
       if (!has) await must(main, ['branch', integration, 'origin/main'])
