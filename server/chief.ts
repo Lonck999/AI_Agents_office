@@ -10,6 +10,7 @@ import type { ChiefIssue, ChiefReport, ChiefReportsDoc, ChiefReposDoc, Project }
 
 export const CHIEF_EVERY = 60 * 60e3 // 每小時檢查一次
 const MAX_DIFF = 100_000 // 超過就只看前面，而且不請求合併
+const MAX_SPEC = 40_000
 const MAX_REVIEWS = 8 // 一輪最多 review 幾個 PR，避免一次用掉太多 AI 額度
 const KEEP_DONE = 60 // 已合併／已關閉的報告保留幾筆
 
@@ -24,6 +25,28 @@ const PR_FIELDS = 'number,title,url,author,headRefName,headRefOid,baseRefName,is
 interface PR {
   number: number; title: string; url: string; author: { login: string } | null; headRefName: string; headRefOid: string
   baseRefName: string; isDraft: boolean; mergeable: string; body: string; statusCheckRollup: any[]; isCrossRepository: boolean; state: string
+}
+
+/** 審 PR 的提示：有規格就多看一路「有沒有照規格做」 */
+export function reviewPrompt(dept: string, repo: string, pr: Pick<PR, 'number' | 'title' | 'headRefName' | 'baseRefName' | 'author' | 'body'>, diff: string, truncated: boolean, spec: string) {
+  return `你是「${dept}科」的科長，負責 Code Review。請審查下面這個 GitHub Pull Request，用台灣繁體中文寫報告給局長。
+
+${spec ? '分兩路看，兩路都要看完：\n一、會造成問題的地方' : '只看會造成問題的地方'}：bug、邏輯錯誤、安全性、資料遺失、效能明顯變差、跟 PR 說明不符、漏掉的錯誤處理。
+${spec ? `二、有沒有照規格做：PR 說明列出的功能和驗收條件，對照規格（docs/spec.md）逐條看，漏做、做錯、欄位或 API 跟規格不一樣都要列出來，body 開頭寫「不符規格：」。整個漏掉、沒有檔案可以指的，path 寫它該在的資料夾（例如 server/）。PR 說明沒提到要做的，不算漏做。
+` : ''}不要挑程式風格或個人偏好。真的完全沒問題，issues 就給空陣列。
+
+只回一個 JSON，不要加任何其他文字或 \`\`\`：
+{"ok": true 或 false, "summary": "給局長的報告：這個 PR 改了什麼、${spec ? '有沒有照規格做、' : ''}風險在哪、你的結論（條列，300 字內）", "issues": [{"path": "檔案路徑", "line": 新版本的行號, "body": "問題和建議怎麼改"}]}
+
+repo：${repo}
+PR #${pr.number}：${pr.title}
+分支：${pr.headRefName} → ${pr.baseRefName}
+作者：${pr.author?.login || '未知'}
+PR 說明：
+${(pr.body || '（沒有寫）').slice(0, 8000)}
+${spec ? `\n規格 docs/spec.md${spec.length > MAX_SPEC ? `（太長，只附前 ${MAX_SPEC} 個字元）` : ''}：\n${spec.slice(0, MAX_SPEC)}\n` : ''}
+diff${truncated ? `（太長，只附前 ${MAX_DIFF} 個字元）` : ''}：
+${diff}`
 }
 
 export interface ChiefDeps {
@@ -55,29 +78,21 @@ export function createChief(d: ChiefDeps) {
     return JSON.parse(await gh(['pr', 'view', String(n), '--repo', repo, '--json', PR_FIELDS]))
   }
 
+  /** PR 那一版的規格（docs/spec.md）；專案沒有規格就回空字串 */
+  async function specOf(repo: string, sha: string) {
+    const r = await run('gh', ['api', '-H', 'Accept: application/vnd.github.raw+json', `repos/${repo}/contents/docs/spec.md?ref=${sha}`], { timeout: 60000 })
+    if (r.ok) return r.out
+    if (/HTTP 404/.test(r.err + r.out)) return ''
+    return fail('讀不到 docs/spec.md：' + (r.err || r.out).trim().slice(0, 200)) // 不要默默當成沒有規格
+  }
+
   /** 叫 AI 看 PR，回傳結論；有問題就在 GitHub 留 review */
   async function review(dept: string, repo: string, pr: PR) {
     let diff = await gh(['pr', 'diff', String(pr.number), '--repo', repo], undefined, 120000)
     const truncated = diff.length > MAX_DIFF
     if (truncated) diff = diff.slice(0, MAX_DIFF)
-    const prompt = `你是「${dept}科」的科長，負責 Code Review。請審查下面這個 GitHub Pull Request，用台灣繁體中文寫報告給局長。
-
-只看會造成問題的地方：bug、邏輯錯誤、安全性、資料遺失、效能明顯變差、跟 PR 說明不符、漏掉的錯誤處理。
-不要挑程式風格或個人偏好。真的完全沒問題，issues 就給空陣列。
-
-只回一個 JSON，不要加任何其他文字或 \`\`\`：
-{"ok": true 或 false, "summary": "給局長的報告：這個 PR 改了什麼、風險在哪、你的結論（條列，300 字內）", "issues": [{"path": "檔案路徑", "line": 新版本的行號, "body": "問題和建議怎麼改"}]}
-
-repo：${repo}
-PR #${pr.number}：${pr.title}
-分支：${pr.headRefName} → ${pr.baseRefName}
-作者：${pr.author?.login || '未知'}
-PR 說明：
-${(pr.body || '（沒有寫）').slice(0, 4000)}
-
-diff${truncated ? `（太長，只附前 ${MAX_DIFF} 個字元）` : ''}：
-${diff}`
-    const text = await sample(d.config(), prompt, undefined, { timeout: 600000, maxTokens: 4096 })
+    const spec = await specOf(repo, pr.headRefOid)
+    const text = await sample(d.config(), reviewPrompt(dept, repo, pr, diff, truncated, spec), undefined, { timeout: 600000, maxTokens: 4096 })
     const v = parseReview(text)
     return { ...v, truncated, diff }
   }
