@@ -179,6 +179,7 @@ const chief = createChief({
   config: () => config.get(),
   syncGithub,
   login: async () => (myLogin ||= (await github.status()).login),
+  onIssues: r => { void flows.prIssues(r) }, // 自己開的 PR 被退：交回開發流程修
 })
 
 // ---------- 工作流程 ----------
@@ -191,6 +192,7 @@ const flows = createFlows({
   depts: () => { const f = (store.get(PRIV, 'floors') as { depts?: string[]; hidden?: string[] }) || {}; return deptList(f.depts || [], f.hidden || []) },
   config: () => config.get(),
   syncGithub,
+  onPush: () => { void chief.check() }, // push 完馬上請科長看，不用等下一個整點
 })
 
 // ---------- 正式版：把 dist/ 當網站 ----------

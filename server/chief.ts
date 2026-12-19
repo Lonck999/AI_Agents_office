@@ -34,6 +34,8 @@ export interface ChiefDeps {
   config(): Config
   syncGithub(): Promise<unknown>
   login(): Promise<string | null>
+  /** PR 有問題：是開發流程自己開的 PR 就交回去修（同一版可能通知好幾次） */
+  onIssues?(r: ChiefReport): void
 }
 
 export function createChief(d: ChiefDeps) {
@@ -133,7 +135,9 @@ ${diff}`
             // 同一版已經看過：只重新判斷衝突、CI、草稿
             if (old && old.sha === pr.headRefOid && old.verdict && old.state !== 'error') {
               const g = gateOf(old, gateInput)
-              upsert({ ...old, ...base, verdict: old.verdict, reviewPosted: old.reviewPosted, reviewedAt: old.reviewedAt, state: g.state, reasons: g.reasons })
+              const same: ChiefReport = { ...old, ...base, verdict: old.verdict, reviewPosted: old.reviewPosted, reviewedAt: old.reviewedAt, state: g.state, reasons: g.reasons }
+              upsert(same)
+              if (g.state === 'issues') d.onIssues?.(same)
               continue
             }
             if (reviewed >= MAX_REVIEWS) { if (!old) upsert({ ...base, note: '排隊中：這一輪看太多了，下次檢查再看' }); continue }
@@ -148,7 +152,9 @@ ${diff}`
                 try { await postReview(repo, pr, me, dept, v, v.diff); reviewPosted = true } catch (e) { note = 'GitHub 上的 review 沒留成功：' + (e as Error).message }
               }
               const g = gateOf({ verdict }, gateInput)
-              upsert({ ...base, verdict, reviewPosted, reviewedAt: now(), state: g.state, reasons: g.reasons, note })
+              const fresh: ChiefReport = { ...base, verdict, reviewPosted, reviewedAt: now(), state: g.state, reasons: g.reasons, note }
+              upsert(fresh)
+              if (g.state === 'issues') d.onIssues?.(fresh)
             } catch (e) {
               upsert({ ...base, state: 'error', note: 'Review 失敗，下次檢查會再試：' + (e as Error).message })
             }

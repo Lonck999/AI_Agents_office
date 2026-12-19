@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import type { Config } from './config.ts'
 import { sample } from './ai.ts'
 import { hasTeam } from '../src/domain/flow.ts'
-import type { Beat, Flow, FlowCard, FlowRole, FlowsDoc, Project } from '../src/domain/types.ts'
+import type { Beat, ChiefReport, Flow, FlowCard, FlowRole, FlowsDoc, Project } from '../src/domain/types.ts'
 import { createDev, type DevCtx } from './dev.ts'
 import type { Workspace } from './workspace.ts'
 
@@ -24,11 +24,15 @@ export interface FlowDeps {
   /** 測試用：換掉寫程式的 AI */
   coder?: DevCtx['coder']
   verify?: DevCtx['verify']
+  openPR?: DevCtx['openPR']
+  /** push 完了：請科長來看 */
+  onPush?(): void
 }
 
 const now = () => new Date().toISOString()
 const rid = () => Math.random().toString(36).slice(2, 10)
 function fail(msg: string): never { throw new Error(msg) }
+const REVIEW_LABEL = '科長退件，大家在修…'
 const MAX_ROUNDS = 4 // 同一件事最多來回幾輪，避免 AI 一直問
 
 /** 叫 AI 回 JSON（會多包文字或 ``` 也沒關係） */
@@ -70,7 +74,7 @@ export function createFlows(d: FlowDeps) {
     const round = rid()
     for (const text of texts) f.cards.push({ id: rid(), flowId: f.id, dept: f.dept || '', from, kind, text, status: 'open', at: now(), round, ...extra })
   }
-  const dev = createDev({ get, save, beat, cards, project, config: d.config, askJSON: p => askJSON(d.config(), p, 16000), dataDir: d.dataDir, ws: d.ws, coder: d.coder, verify: d.verify })
+  const dev = createDev({ get, save, beat, cards, project, config: d.config, askJSON: p => askJSON(d.config(), p, 16000), dataDir: d.dataDir, ws: d.ws, coder: d.coder, verify: d.verify, openPR: d.openPR, onPush: d.onPush })
   /** 第 2 階段的步驟在背景跑（不佔專案的步驟佇列，三個人要能同時寫）；出錯記在流程上 */
   function bg(id: string, label: string, fn: () => Promise<unknown>) {
     const f = get(id); if (f && label) save({ ...f, busy: label, error: undefined })
@@ -256,6 +260,7 @@ ${answered.map((c, i) => `${i + 1}. ${c.text}\n   局長：${c.answer}`).join('\
     if (c.status !== 'open') fail('這張卡片已經回過了')
     if (!text.trim()) fail('要寫回覆')
     c.status = 'answered'; c.answer = text.trim().slice(0, 2000); c.answeredAt = now()
+    if (c.action === 'review') { save(f); return bg(f.id, REVIEW_LABEL, () => dev.fixReview(f.id, c.answer!)) }
     if (c.action === 'slices') { save(f); return bg(f.id, 'SA 照你的意見重切小功能…', () => dev.start(f.id, c.answer!)) }
     if (c.action === 'design') { save(f); return bg(f.id, '', () => dev.design(f.id, c.taskId!, c.answer!)) } // 設計照意見改
     if (c.action === 'continue') { save(f); return bg(f.id, '', () => dev.resume(f.id, c.taskId!, c.answer!)) } // 帶著提示再試
@@ -281,12 +286,20 @@ ${answered.map((c, i) => `${i + 1}. ${c.text}\n   局長：${c.answer}`).join('\
     const c = f.cards.find(x => x.id === cardId)!
     if (c.kind !== 'approval' || c.status !== 'open') fail('這張卡片不能同意')
     c.status = 'approved'; c.answeredAt = now()
+    if (c.action === 'review') { save(f); return bg(f.id, REVIEW_LABEL, () => dev.fixReview(f.id)) }
     if (c.action === 'slices') { save(f); return bg(f.id, '', () => dev.approveSlices(f.id)) }
     if (c.action === 'design') { save(f); return bg(f.id, '', () => dev.approveDesign(f.id, c.taskId!)) }
     if (c.action === 'continue') { save(f); return bg(f.id, '', () => dev.resume(f.id, c.taskId!)) }
     if (c.action === 'push') { save(f); return bg(f.id, '正在 push 並開 PR…', () => dev.push(f.id)) }
     save({ ...f, stage: 'approved' })
     if (hasTeam(f.dept)) return bg(f.id, '', () => dev.start(f.id)) // 架構同意了：第 2 階段開工
+  }
+
+  /** 科長退件：是這裡開的 PR 就交回去修；同一版只處理一次，不是我們的 PR 不理 */
+  function prIssues(r: ChiefReport) {
+    const f = all().find(x => x.stage === 'pr' && !!x.dev?.pr && x.dev.pr === r.url)
+    if (!f || !r.verdict || f.dev!.review?.sha === r.sha) return
+    if (dev.receiveReview(f.id, r)) return bg(f.id, REVIEW_LABEL, () => dev.fixReview(f.id))
   }
 
   /** 出錯時重跑目前這一步 */
@@ -299,6 +312,7 @@ ${answered.map((c, i) => `${i + 1}. ${c.text}\n   局長：${c.answer}`).join('\
     if (f.stage === 'approved' || (f.stage === 'dev' && !f.dev?.tasks.length)) return bg(id, '', () => dev.start(id))
     if (f.stage === 'dev') return bg(id, '', () => dev.kick(id))
     if (f.stage === 'pr-ask') return bg(id, '', () => dev.finish(id))
+    if (f.stage === 'pr' && f.dev?.review?.pending) return bg(id, REVIEW_LABEL, () => dev.fixReview(id))
     const s = step[f.stage] || fail('這一步不用重試')
     return queue(id, s[0], s[1])
   }
@@ -318,5 +332,5 @@ ${answered.map((c, i) => `${i + 1}. ${c.text}\n   局長：${c.answer}`).join('\
     return { readme: read('README.md', 20000), html: read('index.html', 400000) }
   }
 
-  return { recover, startNew, sortAnswer, seen, confirm, reply, approve, retry, designFiles }
+  return { recover, prIssues, startNew, sortAnswer, seen, confirm, reply, approve, retry, designFiles }
 }

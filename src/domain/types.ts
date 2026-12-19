@@ -95,6 +95,8 @@ export interface DevTask {
   slice?: string
   /** 最近改了哪些檔案、測試結果（點角色看） */
   files?: string[]; test?: { ok: boolean; out: string; at: string }
+  /** 正在照這份意見修改（卡住或後端重開時，接著修的時候還要用） */
+  fixing?: string
   tries?: number; note?: string; startedAt?: string; doneAt?: string
 }
 /** SA 切出來的小功能：從資料庫到畫面一次做完，能單獨展示、單獨測試；一個做完才做下一個 */
@@ -122,8 +124,8 @@ export interface FlowCard {
   at: string; answeredAt?: string
   /** 哪一輪問的（同一輪全部回完才往下走） */
   round: string
-  /** 按「同意」要做的事：沒寫＝同意架構；slices＝同意切法；design＝同意設計；continue＝讓卡住／超過上限的任務繼續；push＝push 並開 PR */
-  action?: 'slices' | 'design' | 'continue' | 'push'
+  /** 按「同意」要做的事：沒寫＝同意架構；slices＝同意切法；review＝科長退太多次，再修一輪；design＝同意設計；continue＝讓卡住／超過上限的任務繼續；push＝push 並開 PR */
+  action?: 'review' | 'slices' | 'design' | 'continue' | 'push'
   taskId?: string
 }
 /** 一段動畫：角色走去找另一個角色（visit），或下樓到交流區留言（lounge） */
@@ -139,7 +141,7 @@ export interface Flow {
   pm: { qa: { q: string; a: string }[]; requirements?: string }
   sa: { qa: { q: string; a: string }[]; feedback: string[]; rev: number; plan?: { stack: string; summary: string; arch: string; flow: string } }
   /** 第 2 階段：整合分支和任務 */
-  dev?: { branch: string; tasks: DevTask[]; /** 小功能（照先後順序）和現在做到哪一個；舊資料沒有，整個專案當成一個 */ slices?: DevSlice[]; slice?: string; /** 重切時要給 SA 看的上一版和意見 */ sliceAsk?: string; spec?: boolean; design?: 'todo' | 'review' | 'approved'; pr?: string }
+  dev?: { branch: string; tasks: DevTask[]; /** 小功能（照先後順序）和現在做到哪一個；舊資料沒有，整個專案當成一個 */ slices?: DevSlice[]; slice?: string; /** 重切時要給 SA 看的上一版和意見 */ sliceAsk?: string; /** 科長退件：看的是哪一版、第幾輪；pending＝還沒分下去修 */ review?: { sha: string; round: number; summary: string; issues: ChiefIssue[]; pending?: boolean }; spec?: boolean; design?: 'todo' | 'review' | 'approved'; pr?: string }
   cards: FlowCard[]
   beats: Beat[]
   busy?: string // 後端正在做什麼（給畫面顯示「SA 規劃中…」）

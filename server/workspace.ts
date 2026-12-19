@@ -67,6 +67,12 @@ export function createWorkspace(dataDir: string) {
       await git(dir, ['merge', '--abort'])
       return { ok: false as const, conflicts: files, error: (r.err || r.out).trim().slice(0, 300) }
     },
+    /** 把 GitHub 上這個分支的最新版拉進來（可能有人直接推到 PR 上） */
+    async pull(full: string, dir: string, dept: string, branch: string) {
+      await must(mainOf(full), ['fetch', 'origin', `+refs/heads/${branch}:refs/remotes/origin/${branch}`])
+      const r = await this.merge(dir, dept, 'SA', `origin/${branch}`)
+      if (!r.ok) throw new Error(`拉 GitHub 上的 ${branch} 有衝突：${r.conflicts.join('、') || r.error}`)
+    },
     /** 最近一次 commit 改了哪些檔案 */
     async changed(dir: string) {
       return (await git(dir, ['show', '--name-only', '--format=', 'HEAD'])).out.trim().split('\n').filter(Boolean).slice(0, 30)

@@ -10,7 +10,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { ROLE_NAME } from '../src/domain/flow.ts'
-import type { Beat, DevRole, DevSlice, DevTask, Flow, FlowCard, FlowRole, Project } from '../src/domain/types.ts'
+import type { Beat, ChiefIssue, ChiefReport, DevRole, DevSlice, DevTask, Flow, FlowCard, FlowRole, Project } from '../src/domain/types.ts'
 import type { Config } from './config.ts'
 import { code, LIMITS, type CodeResult } from './coder.ts'
 import { run } from './run.ts'
@@ -31,6 +31,9 @@ export interface DevCtx {
   coder?: (dir: string, prompt: string) => Promise<CodeResult>
   /** 測試用：換掉真的跑測試 */
   verify?: Verify
+  /** 測試用：換掉 gh 開 PR；回傳 PR 網址 */
+  openPR?: (full: string, branch: string, title: string, body: string) => Promise<string>
+  onPush?(): void
 }
 
 /** 每個角色負責的資料夾（避免三個人同時改到同一個檔案） */
@@ -38,6 +41,7 @@ export const ROLE_DIR: Record<DevRole, string> = { design: 'docs/design', db: 'd
 const ORDER: DevRole[] = ['db', 'be', 'fe', 'design']
 const MAX_CHECK = 3
 const MAX_SLICES = 8
+const MAX_REVIEW = 3 // 科長退件最多自動修幾輪
 /** 什麼才算有用的測試（做法參考 mattpocock/skills 的 tdd，MIT） */
 const TEST_RULES = `測試要求：
 - 先寫會失敗的測試，再寫剛好讓它通過的程式；一次一個行為
@@ -108,6 +112,21 @@ export function normalizeSlices(raw: unknown, hasUI: boolean): { slices: DevSlic
   return { slices, tasks: [...design, ...sorted] }
 }
 
+/** 科長的意見照檔案位置分給人；不屬於任何人資料夾的（根目錄、docs/…）給 fallback，並註明可以改那個檔案 */
+export function splitIssues(issues: ChiefIssue[], have: DevRole[]): Map<DevRole, string> {
+  const fallback = (['fe', 'be', 'db'] as const).find(x => have.includes(x))
+  const out = new Map<DevRole, string>()
+  for (const i of issues) {
+    const path = i.path.replace(/^\.?\//, '')
+    const owner = (['db', 'be', 'fe'] as const).find(x => path.startsWith(ROLE_DIR[x] + '/') && have.includes(x))
+    const role = owner || fallback
+    if (!role) continue
+    const line = `- ${path ? `${path}${i.line ? ':' + i.line : ''}：` : ''}${i.body}${path && !owner ? `（這次可以改 ${path}）` : ''}`
+    out.set(role, (out.has(role) ? out.get(role) + '\n' : '') + line)
+  }
+  return out
+}
+
 /** 給局長看的切法（交流區卡片） */
 export function slicesText(slices: DevSlice[]): string {
   return slices.map((x, i) => [
@@ -138,7 +157,7 @@ export function createDev(c: DevCtx) {
 
   /** 這次只做哪個小功能 */
   function scope(f: Flow) {
-    const s = sliceOf(f); if (!s) return ''
+    const s = sliceOf(f); if (!s || f.dev!.review) return '' // 修科長退件時不限哪個小功能
     const before = f.dev!.slices!.filter(x => x.status === 'done').map(x => x.title)
     return `
 現在做的小功能：${s.title}
@@ -449,6 +468,7 @@ ${scope(f)}${sliceOf(f) ? '只驗收這個小功能的畫面，後面才要做�
     return kick(id)
   }
   async function fix(id: string, taskId: string, hint: string) {
+    patch(id, taskId, { fixing: hint })
     const f = c.get(id)!, t = task(id, taskId)!, dir = c.ws.dirOf(repoOf(f), t.role)
     const res = await slots.run(() => patch(id, taskId, { status: 'queued' }), () => {
       patch(id, taskId, { status: 'coding', note: '照意見修改' })
@@ -456,7 +476,51 @@ ${scope(f)}${sliceOf(f) ? '只驗收這個小功能的畫面，後面才要做�
     })
     if (res.limit || !res.ok) return stuck(id, taskId, res, '修改')
     await c.ws.commit(dir, f.dept || '', ROLE_NAME[t.role], `${t.title}：照意見修改`)
+    patch(id, taskId, { fixing: undefined })
     return check(id, taskId)
+  }
+
+  /** 先拿到整合分支的最新版再修 */
+  async function syncFix(id: string, taskId: string, hint: string) {
+    patch(id, taskId, { fixing: hint })
+    const f = c.get(id)!, t = task(id, taskId)!
+    const dir = await c.ws.worktree(repoOf(f), t.role, f.dev!.branch)
+    const m = await c.ws.merge(dir, f.dept || '', ROLE_NAME[t.role], f.dev!.branch)
+    if (!m.ok) return conflict(id, taskId, f.dev!.branch, m.conflicts)
+    return fix(id, taskId, hint)
+  }
+
+  // ---------- 科長退件：分給對應的人修 → 自我檢查 → 合起來測 → 請局長同意 push 更新 PR ----------
+  /** 記下這次退件；回傳要不要馬上修（退太多次就先問局長） */
+  function receiveReview(id: string, r: ChiefReport): boolean {
+    const g = c.get(id)!, v = r.verdict!, round = (g.dev!.review?.round || 0) + 1
+    // 有時候 AI 只寫總結、沒列出每一點
+    const issues = v.issues.length ? v.issues : [{ path: '', body: v.summary }]
+    g.dev!.review = { sha: r.sha, round, summary: v.summary, issues, pending: true }
+    if (round > MAX_REVIEW) {
+      c.beat(g, { actor: 'sa', kind: 'lounge' })
+      c.cards(g, 'sa', [`「${g.project}」的 PR 修了 ${MAX_REVIEW} 輪，科長還是有意見：\n${v.summary}\n\n要再修一輪嗎？`], 'approval', { action: 'review' })
+    }
+    c.save(g)
+    return round <= MAX_REVIEW
+  }
+  async function fixReview(id: string, hint = '') {
+    const f = c.get(id) || fail('找不到這個流程'), rv = f.dev?.review
+    if (f.stage !== 'pr' || !rv?.pending) return
+    const full = repoOf(f)
+    await c.ws.pull(full, await c.ws.worktree(full, 'spec', f.dev!.branch), f.dept || '', f.dev!.branch)
+    const g = c.get(id)!, dev = g.dev!
+    const last = (role: DevRole) => dev.tasks.filter(t => t.role === role).at(-1)
+    const jobs = [...splitIssues(rv.issues, (['db', 'be', 'fe'] as const).filter(last))].map(([role, text]) => ({ t: last(role)!, text: `科長 Code Review 的意見：\n${text}${hint ? `\n局長給的提示：${hint}` : ''}` }))
+    if (!jobs.length) fail('科長的意見找不到可以修的人')
+    // 先一次全部標好再開工：不然先修好的人會以為大家都做完了
+    for (const { t, text } of jobs) Object.assign(t, { status: 'queued', tries: 0, fixing: text, note: '科長退件，排隊修改' })
+    dev.review = { ...rv, pending: undefined, round: rv.round > MAX_REVIEW ? 1 : rv.round }
+    const roles = jobs.map(j => j.t.role)
+    c.beat(g, { actor: 'sa', kind: 'visit', target: roles[0], targets: roles })
+    c.save({ ...g, stage: 'dev', error: undefined })
+    await Promise.all(jobs.map(({ t, text }) => guard(t.id, () => syncFix(id, t.id, text))))
+    await kick(id)
   }
 
   // ---------- 卡住了：到交流區問局長 ----------
@@ -479,12 +543,10 @@ ${scope(f)}${sliceOf(f) ? '只驗收這個小功能的畫面，後面才要做�
     if (t.role === 'design' && f.dev!.design !== 'approved') return guard(taskId, () => design(id, taskId, hint))
     if (t.role === 'design') { patch(id, taskId, { status: 'waiting', note: '等驗收' }); return kick(id) } // 設計同意後卡住的只會是驗收
     if (n.startsWith('訂規格')) return spec(id)
+    if (t.fixing) return guard(taskId, () => syncFix(id, taskId, t.fixing + (hint ? `\n局長給的提示：${hint}` : '')))
     if (n.startsWith('自我檢查') || n.startsWith('修改')) return guard(taskId, () => check(id, taskId, hint))
     if (n.startsWith('整合測試')) return guard(taskId, async () => {
-      const dir = c.ws.dirOf(repoOf(f), t.role)
-      const m = await c.ws.merge(dir, f.dept || '', ROLE_NAME[t.role], f.dev!.branch)
-      if (!m.ok) return conflict(id, taskId, f.dev!.branch, m.conflicts)
-      return fix(id, taskId, `跟其他人的程式合在一起之後，後端跑 ${ROLE_DIR[t.role]}/ 的測試沒過：\n${t.test?.out || ''}${hint ? `\n局長給的提示：${hint}` : ''}`)
+      return syncFix(id, taskId, `跟其他人的程式合在一起之後，後端跑 ${ROLE_DIR[t.role]}/ 的測試沒過：\n${t.test?.out || ''}${hint ? `\n局長給的提示：${hint}` : ''}`)
     })
     if (n.startsWith('串接')) return guard(taskId, () => joinUp(id, taskId))
     return guard(taskId, () => work(id, taskId, 'own', hint)).then(() => kick(id))
@@ -537,20 +599,26 @@ ${scope(f)}${sliceOf(f) ? '只驗收這個小功能的畫面，後面才要做�
     if (c.get(id)?.stage !== 'dev') return // 已經收尾過
     const g = c.get(id)!
     c.beat(g, { actor: 'sa', kind: 'lounge' })
-    c.cards(g, 'sa', [`「${g.project}」寫完了：${(g.dev!.slices || g.dev!.tasks).map(x => `「${x.title}」`).join('、')}都做完，後端跑過全部測試，已經合到 ${g.dev!.branch}。要 push 到 GitHub 並開 PR 給科長審嗎？`], 'approval', { action: 'push' })
+    c.cards(g, 'sa', [g.dev!.review ? `「${g.project}」照科長的意見改好了（第 ${g.dev!.review.round} 輪），後端跑過全部測試：\n${g.dev!.review.summary}\n\n要 push 更新 PR，請科長再看一次嗎？` : `「${g.project}」寫完了：${(g.dev!.slices || g.dev!.tasks).map(x => `「${x.title}」`).join('、')}都做完，後端跑過全部測試，已經合到 ${g.dev!.branch}。要 push 到 GitHub 並開 PR 給科長審嗎？`], 'approval', { action: 'push' })
     c.save({ ...g, stage: 'pr-ask' })
+  }
+  async function openPR(full: string, branch: string, title: string, body: string) {
+    const r = await run('gh', ['pr', 'create', '--repo', full, '--base', 'main', '--head', branch, '--title', title, '--body', body], { timeout: 120000 })
+    // 已經有 PR 時 gh 會失敗，但錯誤訊息裡有網址
+    const url = (r.out + '\n' + r.err).match(/https:\/\/\S+\/pull\/\d+/)?.[0]
+    return (r.ok || /already exists/.test(r.err)) && url ? url : fail('開 PR 失敗：' + (r.err || r.out).trim().slice(0, 300))
   }
   async function push(id: string) {
     const f = c.get(id)!, full = repoOf(f), branch = f.dev!.branch
     const r = await run('git', ['push', '-u', 'origin', branch], { cwd: c.ws.mainOf(full), timeout: 300000 })
     if (!r.ok) fail('push 失敗：' + (r.err || r.out).trim().slice(0, 300))
     const body = `${f.project}\n\n${f.dev!.slices ? slicesText(f.dev!.slices) : f.dev!.tasks.map(t => `- ${ROLE_NAME[t.role]}：${t.title}`).join('\n')}\n\n規格：docs/spec.md${taskOf(f, 'design') ? '\n設計：docs/design/' : ''}\n\n（專案開發局${f.dept}科自動開的 PR）`
-    const pr = await run('gh', ['pr', 'create', '--repo', full, '--base', 'main', '--head', branch, '--title', `${f.project}：第一版`, '--body', body], { timeout: 120000 })
-    if (!pr.ok && !/already exists/.test(pr.err)) fail('開 PR 失敗：' + (pr.err || pr.out).trim().slice(0, 300))
+    const url = f.dev!.pr || await (c.openPR || openPR)(full, branch, `${f.project}：第一版`, body) // 已經開過就只要 push
     const g = c.get(id)!
-    g.dev!.pr = pr.out.trim().split('\n').pop()
+    g.dev!.pr = url
     c.beat(g, { actor: 'sa', kind: 'visit', target: 'pm' })
     c.save({ ...g, stage: 'pr' })
+    c.onPush?.()
   }
 
   /** 後端重開：正在跑的工作標成卡住，讓局長按「讓他繼續」 */
@@ -558,11 +626,11 @@ ${scope(f)}${sliceOf(f) ? '只驗收這個小功能的畫面，後面才要做�
     return (f: Flow) => {
       if (!f.dev) return
       for (const t of f.dev.tasks) if (['coding', 'checking', 'queued'].includes(t.status)) {
-        const what = t.note?.startsWith('自我檢查') ? '自我檢查' : t.note?.includes('規格') ? '訂規格' : t.note?.includes('驗收') ? '驗收' : '寫程式'
+        const what = t.fixing ? '修改' : t.note?.startsWith('自我檢查') ? '自我檢查' : t.note?.includes('規格') ? '訂規格' : t.note?.includes('驗收') ? '驗收' : '寫程式'
         stuck(f.id, t.id, { ok: false, text: '', turns: 0, error: '做到一半後端重開過' }, what)
       }
     }
   }
 
-  return { start, approveSlices, approveDesign, design, resume, push, finish, kick, recover: recover() }
+  return { start, approveSlices, approveDesign, design, resume, push, finish, kick, receiveReview, fixReview, recover: recover() }
 }
