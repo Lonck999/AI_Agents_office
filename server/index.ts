@@ -13,7 +13,6 @@ import { createChief } from './chief.ts'
 import { createFlows } from './flow.ts'
 import { createWorkspace } from './workspace.ts'
 import { createApi, createTelegram, readSettings } from './telegram.ts'
-import { run } from './run.ts'
 import { deptList, deptNameError, projectError } from '../src/domain/rules.ts'
 import type { ChiefReportsDoc, FlowsDoc } from '../src/domain/types.ts'
 import type { Project } from '../src/domain/types.ts'
@@ -168,6 +167,8 @@ const routes: Record<string, Handler> = {
   'POST /api/flow/design': async req => { const { id } = await body(req); return flows.designFiles(String(id)) },
   'POST /api/flow/change': async req => { const { id, kind, text } = await body(req); await flows.change(String(id), String(kind), String(text || '')); return { ok: true } },
   'POST /api/flow/retry': async req => { const { id } = await body(req); void flows.retry(String(id)); return { ok: true } },
+  /** 手機：遙控的 Claude Code 把局長的回覆交進來 */
+  'POST /api/remote': async req => { if (!telegram) throw new Error('沒有接 Telegram'); return { text: await telegram.command(await body(req)) } },
   'POST /api/chief/check': async () => { void chief.check(); return { ok: true } }, // 在背景跑，進度看 chiefReports 文件
   'POST /api/chief/approve': async req => { const { id, sha } = await body(req); return chief.approve(String(id), String(sha)) },
 }
@@ -202,10 +203,10 @@ const flows = createFlows({
   onPush: () => { void chief.check() }, // push 完馬上請科長看，不用等下一個整點
 })
 
-// ---------- 手機：Telegram（跑過 npm run telegram:setup 才有） ----------
-const tg = readSettings(DATA)
+// ---------- 手機：Telegram（設了 OFFICE_TELEGRAM_ENV、OFFICE_TELEGRAM_USER 才有） ----------
+const tg = readSettings(process.env.OFFICE_TELEGRAM_ENV, process.env.OFFICE_TELEGRAM_USER)
 const telegram = tg && createTelegram({
-  api: createApi(tg.token, fetch, process.env.OFFICE_TELEGRAM_API), user: tg.user, file: join(DATA, 'telegram.json'),
+  api: createApi(tg.token), user: tg.user, file: join(DATA, 'telegram.json'),
   flows: () => (store.get(PRIV, 'flows') as FlowsDoc | undefined)?.list || [],
   reports: () => (store.get(PRIV, 'chiefReports') as ChiefReportsDoc | undefined)?.list || [],
   act: {
@@ -225,13 +226,6 @@ const telegram = tg && createTelegram({
       flows.startNew()
     },
   },
-  // 背景服務才有：更新程式的腳本；成功後結束自己，由系統重開成新版
-  ...(process.env.OFFICE_UPDATE && { update: async () => {
-    const r = await run('/bin/bash', [process.env.OFFICE_UPDATE!], { timeout: 15 * 60e3 })
-    if (!r.ok) throw new Error((r.err || r.out).trim().slice(-500))
-    setTimeout(() => process.exit(0), 3000)
-    return '更新好了，重開中。\n' + r.out.trim().split('\n').at(-1)
-  } }),
 })
 if (telegram) store.onChange((path, id) => { if (path === PRIV && (id === 'flows' || id === 'chiefReports')) void telegram.sync() })
 

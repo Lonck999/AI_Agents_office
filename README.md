@@ -60,14 +60,12 @@ npm run dev                         # 開 http://localhost:5173
 
 ### 用手機操作（Telegram）
 
-跑一次 `npm run telegram:setup`：貼 [@BotFather](https://t.me/BotFather) 給的 token（另外開一個 bot，一個 bot 只能有一個程式收訊息），再把畫面上的配對碼用手機傳給它。之後重開後端就會生效。
+給已經用 Telegram 遙控 Claude Code 的人：共用同一個 bot。後端只送訊息、不收訊息（一個 bot 只能有一個程式收），你的回覆由 Claude Code 收，再交給 `POST /api/remote`。
 
-- 要你決定的事都會傳過來：分類、PM 和 SA 的問題、架構、切法、設計（附可以點的 HTML）、卡住、push、合併、出錯。按按鈕＝同意，回覆那則訊息＝回答或修改意見；在網頁處理過的會自動拿掉按鈕
-- 指令：`/new 名稱 說明`、`/bug 專案 內容`、`/feature 專案 內容`、`/status`、`/help`
-- 合併只認你看到的那一版：PR 又有新推送，舊訊息的按鈕就沒用
-- 只收你本人的私訊。token 存在 `data/.env`（權限 600），不會給網頁，錯誤訊息也會遮掉
-- 設了環境變數 `OFFICE_UPDATE`（更新腳本的路徑，給背景服務用）才有 `/update`；腳本成功後後端會結束，要由系統重開
-
+- 要你決定的事都會傳過來，每件有編號：分類、PM 和 SA 的問題、架構、切法、設計（附可以點的 HTML）、卡住、push、合併、出錯。回「#12 同意」或「#12 改成藍色」
+- `/api/remote` 收 `{ cmd, target, text }`：`list` 看進度、`ok 編號`、`say 編號 內容`、`new 專案 說明`、`bug 專案 內容`、`feature 專案 內容`
+- 編號只認你看到的那一版：處理過的、PR 又有新推送的，舊編號就沒用
+- 設定：環境變數 `OFFICE_TELEGRAM_ENV`＝放 `TELEGRAM_BOT_TOKEN=…` 的檔案路徑、`OFFICE_TELEGRAM_USER`＝你的 Telegram 使用者編號。token 不會給網頁、不會傳給寫程式的 AI，錯誤訊息也會遮掉
 
 ## 開發
 
