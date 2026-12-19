@@ -59,6 +59,7 @@
 .st.failed{border-color:#d9443a;color:#d9443a}
 .design-frame{width:100%;height:480px;border:1.5px solid var(--line);border-radius:10px;background:#fff}
 .wall-flow{margin-bottom:14px}
+.wall-flow .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
 .wall-flow h5{margin:12px 0 2px}
 .wall-flow .accept{font-size:13px}
 .wall-flow .accept ul{margin:4px 0;padding-left:20px}

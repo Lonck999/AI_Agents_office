@@ -80,6 +80,8 @@ export type FlowStage =
   | 'dev' // 第 2 階段：設計、訂規格、寫程式、自我檢查
   | 'pr-ask' // 寫完了，等局長同意 push 並開 PR
   | 'pr' // PR 開好了，交給科長
+  | 'change' // 做完之後回報 bug／加功能：PM 在看
+  | 'change-ask' // PM 有問題要問局長
   | 'no-team' // 分到的科室還沒有團隊
 export type FlowRole = 'pm' | 'sa' | 'design' | 'db' | 'be' | 'fe'
 /** 第 2 階段寫程式的角色 */
@@ -132,6 +134,18 @@ export interface FlowCard {
 export interface Beat { id: string; at: string; dept: string; actor: FlowRole; kind: 'visit' | 'lounge'; target?: FlowRole; ask?: boolean
   /** 一趟依序找好幾位（例如 SA 分工作給每個人），全部講完才回座位；有它時 target 是第一位 */
   targets?: FlowRole[] }
+/** 第一版做完之後的一次修 bug 或加功能 */
+export interface Change {
+  /** 第幾次（分支名稱用） */
+  n: number
+  kind: 'bug' | 'feature'
+  text: string
+  qa: { q: string; a: string }[]
+  /** PM 問過幾輪 */
+  rounds: number
+  /** PM 問清楚後寫的 */
+  title?: string; brief?: string
+}
 export interface Flow {
   id: string // = 專案 id
   project: string
@@ -142,6 +156,9 @@ export interface Flow {
   sa: { qa: { q: string; a: string }[]; feedback: string[]; rev: number; plan?: { stack: string; summary: string; arch: string; flow: string } }
   /** 第 2 階段：整合分支和任務 */
   dev?: { branch: string; tasks: DevTask[]; /** 小功能（照先後順序）和現在做到哪一個；舊資料沒有，整個專案當成一個 */ slices?: DevSlice[]; slice?: string; /** 重切時要給 SA 看的上一版和意見 */ sliceAsk?: string; /** 科長退件：看的是哪一版、第幾輪；pending＝還沒分下去修 */ review?: { sha: string; round: number; summary: string; issues: ChiefIssue[]; pending?: boolean }; spec?: boolean; design?: 'todo' | 'review' | 'approved'; pr?: string }
+  change?: Change
+  /** 之前做完的每一批（第一版、每次修改）和它的 PR */
+  past?: { title: string; pr: string; done: string[] }[]
   cards: FlowCard[]
   beats: Beat[]
   busy?: string // 後端正在做什麼（給畫面顯示「SA 規劃中…」）

@@ -127,6 +127,15 @@ export function splitIssues(issues: ChiefIssue[], have: DevRole[]): Map<DevRole,
   return out
 }
 
+/** 修 bug 的規矩（做法參考 mattpocock/skills 的 diagnosing-bugs，MIT） */
+const BUG_RULES = `
+修 bug 的規矩：
+1. 先寫一個能重現這個問題的測試，真的跑過、看到它因為這個 bug 失敗，才可以開始猜原因
+2. 列出 2～3 個可能的原因，一個一個驗證，不要看到第一個像的就改
+3. 修根本原因，不要只把症狀蓋掉；修完測試要變綠，測試留著
+4. 重現不出來，或原因不在你的資料夾：不要硬改，在回報裡寫清楚你試了什麼、原因可能在哪
+`
+
 /** 給局長看的切法（交流區卡片） */
 export function slicesText(slices: DevSlice[]): string {
   return slices.map((x, i) => [
@@ -177,7 +186,17 @@ ${plan?.stack || '（沒有）'}
 架構摘要：
 ${plan?.summary || '（沒有）'}
 PM 的需求文件：
-${f.pm.requirements || '（沒有）'}`
+${f.pm.requirements || '（沒有）'}${changeText(f)}`
+  }
+  /** 第一版之後的修 bug／加功能：這次要做什麼、之前做過什麼 */
+  function changeText(f: Flow) {
+    if (!f.change) return ''
+    return `
+
+專案已經做好在用了。之前做過：${(f.past || []).map(x => `${x.title}（${x.done.join('、')}）`).join('；')}
+這次要做的（${f.change.kind === 'bug' ? '修 bug' : '加功能'}）：${f.change.title}
+${f.change.brief}
+只改這次需要的部分，原本正常的功能不能壞。`
   }
   function rules(role: DevRole) {
     return `工作規則：
@@ -192,31 +211,33 @@ ${f.pm.requirements || '（沒有）'}`
   async function start(id: string, feedback = '') {
     const f = c.get(id) || fail('找不到這個流程')
     const full = repoOf(f)
-    const branch = `feat/office-${f.sa.rev || 1}`
+    const ch = f.change
+    const branch = `feat/office-${f.sa.rev || 1}${ch ? `-${ch.n}` : ''}`
     const last = feedback && f.dev?.slices?.length ? `\n上一版的切法：\n${slicesText(f.dev.slices)}\n\n局長的意見（一定要照著改）：${feedback}\n` : f.dev?.sliceAsk || '' // 重切失敗按「再試一次」時，意見還在
     c.save({ ...f, stage: 'dev', busy: 'SA 在切小功能…', error: undefined, dev: { branch, tasks: [], design: 'todo', sliceAsk: last || undefined } })
     await c.ws.ensure(full, branch)
+    if (ch) await c.ws.reset(full, branch) // 切法同意之前沒人動工，這時候重設不會弄丟東西
     const r = await c.askJSON<{ hasUI?: boolean; slices?: unknown }>(
-`你是「${f.dept}科」的 SA。局長同意了你的架構，現在要把專案切成小功能，一個一個做完。
+`你是「${f.dept}科」的 SA。${ch ? `專案做好之後，局長${ch.kind === 'bug' ? '回報了 bug' : '要加功能'}，PM 已經問清楚了。現在把這次要做的切成小功能，一個一個做完。` : '局長同意了你的架構，現在要把專案切成小功能，一個一個做完。'}
 
 ${context(f)}
 ${last}
 切法：
 - 每個小功能都是很窄但完整的一條線：從資料表、API 到畫面都做到，做完就能單獨展示、單獨測試。不要切成「先做全部資料表、再做全部 API」。
-- 第一個小功能要最小，順便把專案骨架跑起來。
+${ch?.kind === 'bug' ? '- 一個 bug 就是一個小功能，不要為了它順便重構。驗收條件第一條寫怎麼確認 bug 修好了，最後一條寫哪些原本正常的功能要照舊。只列真的要改的角色。' : ch ? '- 專案骨架已經有了，只切這次要加的部分，照現有的做法接上去。' : '- 第一個小功能要最小，順便把專案骨架跑起來。'}
 - 每個小功能小到每個工程師一次（${LIMITS.minutes} 分鐘內）做得完。最多 ${MAX_SLICES} 個。
 - blockedBy 寫真的要等的小功能是第幾個（從 1 開始），沒有就給空陣列。
 - accept 是驗收條件：從使用者的角度寫，看得到、測得到的結果，1～8 條。
 - demo 寫怎麼展示：打開哪一頁、按什麼、會看到什麼（沒畫面就寫呼叫哪支 API）。
 - 分工：db 做 db/（資料表、migration、種子資料），be 做 server/（API），fe 做 web/（畫面）。這個小功能用不到的角色就不要列。detail 寫具體要做什麼、交付什麼（條列）。
-- UI/UX 設計師會另外先做整個專案的線框。專案沒有畫面（例如純 API 或指令工具）就把 hasUI 設成 false。
+- UI/UX 設計師會另外先做整個專案的線框。專案沒有畫面（例如純 API 或指令工具）就把 hasUI 設成 false。${ch ? '這次沒有新頁面、也沒有大改版面，一樣設成 false，前端照現有的畫面改。' : ''}
 - 用台灣繁體中文。
 
 {"hasUI": true, "slices": [{"title": "短標題", "delivers": "做完使用者可以做到什麼", "demo": "怎麼展示", "accept": ["驗收條件"], "blockedBy": [], "tasks": [{"role": "db", "title": "短標題", "detail": "要做什麼"}, {"role": "be", ...}, {"role": "fe", ...}]}]}`)
     const { slices, tasks } = normalizeSlices(r.slices, r.hasUI !== false)
     const g = c.get(id)!
     c.beat(g, { actor: 'sa', kind: 'lounge' })
-    c.cards(g, 'sa', [`「${f.project}」切成 ${slices.length} 個小功能，會照順序一個做完、測過再做下一個：\n${slicesText(slices)}\n\n這樣切可以嗎？`], 'approval', { action: 'slices' })
+    c.cards(g, 'sa', [`「${f.project}」${ch ? `這次的「${ch.title}」` : ''}切成 ${slices.length} 個小功能，會照順序一個做完、測過再做下一個：\n${slicesText(slices)}\n\n這樣切可以嗎？`], 'approval', { action: 'slices' })
     c.save({ ...g, busy: undefined, dev: { ...g.dev!, slices, slice: slices[0].id, tasks, design: tasks.some(t => t.role === 'design') ? 'todo' : 'approved' } })
   }
   /** 局長同意切法：分工作，設計和訂規格同時開始 */
@@ -254,7 +275,7 @@ ${f.dev!.tasks.filter(t => t.role !== 'design').map(t => `- ${ROLE_NAME[t.role]}
 4. 前端會用到的資料格式
 5. 怎麼跑：每個資料夾的 npm test／npm run build
 6. 每個小功能各用到哪些資料表、API、頁面，和它的驗收條件
-只寫 docs/spec.md（可以順便更新根目錄 README.md 的說明），不要寫程式。
+${f.change ? 'docs/spec.md 已經有了：先讀完，只更新這次改到的部分，其他保留。修 bug 而且規格沒錯的話可以不改。\n' : ''}只寫 docs/spec.md（可以順便更新根目錄 README.md 的說明），不要寫程式。
 
 工作規則：不要 commit、不要 push。最後一行只輸出 JSON：{"tests": "none", "summary": "一句話"}`)
     })
@@ -277,7 +298,7 @@ ${context(f)}
 
 你的工作：${t.title}\n${t.detail}
 ${f.dev!.slices ? `\n之後會照這些小功能一個一個做，線框要標出每一頁屬於哪個小功能：\n${slicesText(f.dev!.slices)}\n` : ''}${feedback ? `\n局長對上一版設計的意見（一定要照著改）：\n${feedback}\n` : ''}
-請在 docs/design/ 做：
+${f.change ? 'docs/design/ 已經有上一版：在上面加這次的部分，其他保留。\n' : ''}請在 docs/design/ 做：
 1. README.md：頁面清單、每頁的用途和主要元件、操作流程（可以用 Mermaid）
 2. index.html：一個檔案的可點擊線框原型（純 HTML＋CSS＋少量 JS，不要外部資源、不要連網路），各頁之間可以切換，標出按鈕、表單、錯誤和空狀態
 只動 docs/design/。
@@ -370,7 +391,7 @@ ${scope(f)}
 你的工作：${t.title}\n${t.detail}
 
 這次要做的：${what}
-${hint ? `\n局長給的提示：${hint}\n` : ''}
+${f.change?.kind === 'bug' ? BUG_RULES : ''}${hint ? `\n局長給的提示：${hint}\n` : ''}
 ${rules(role)}`)
     })
     if (res.limit || !res.ok) return stuck(id, taskId, res, part === 'own' ? '寫程式' : '串接')
@@ -612,8 +633,9 @@ ${scope(f)}${sliceOf(f) ? '只驗收這個小功能的畫面，後面才要做�
     const f = c.get(id)!, full = repoOf(f), branch = f.dev!.branch
     const r = await run('git', ['push', '-u', 'origin', branch], { cwd: c.ws.mainOf(full), timeout: 300000 })
     if (!r.ok) fail('push 失敗：' + (r.err || r.out).trim().slice(0, 300))
-    const body = `${f.project}\n\n${f.dev!.slices ? slicesText(f.dev!.slices) : f.dev!.tasks.map(t => `- ${ROLE_NAME[t.role]}：${t.title}`).join('\n')}\n\n規格：docs/spec.md${taskOf(f, 'design') ? '\n設計：docs/design/' : ''}\n\n（專案開發局${f.dept}科自動開的 PR）`
-    const url = f.dev!.pr || await (c.openPR || openPR)(full, branch, `${f.project}：第一版`, body) // 已經開過就只要 push
+    const ch = f.change, title = ch ? `${ch.kind === 'bug' ? '修正' : '新增'}：${ch.title}` : `${f.project}：第一版`
+    const body = `${f.project}\n\n${ch ? `${ch.brief}\n\n` : ''}${f.dev!.slices ? slicesText(f.dev!.slices) : f.dev!.tasks.map(t => `- ${ROLE_NAME[t.role]}：${t.title}`).join('\n')}\n\n規格：docs/spec.md${taskOf(f, 'design') ? '\n設計：docs/design/' : ''}\n\n（專案開發局${f.dept}科自動開的 PR）`
+    const url = f.dev!.pr || await (c.openPR || openPR)(full, branch, title, body) // 已經開過就只要 push
     const g = c.get(id)!
     g.dev!.pr = url
     c.beat(g, { actor: 'sa', kind: 'visit', target: 'pm' })

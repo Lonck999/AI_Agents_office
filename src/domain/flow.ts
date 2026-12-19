@@ -24,7 +24,7 @@ export const sortingFlow = (flows: Flow[]) => flows.find(f => f.stage === 'sort'
 export const STAGE_TEXT: Record<Flow['stage'], string> = {
   sort: '分類中', repo: '等你確認科室和 repo', creating: '建 repo 中', 'pm-ask': 'PM 在問需求', 'sa-plan': 'SA 規劃中',
   'sa-ask': 'SA 有疑問，PM 在問你', review: '架構等你確認', approved: '架構已同意，準備開工', 'no-team': '這個科室還沒有團隊',
-  dev: '開發中', 'pr-ask': '寫完了，等你同意 push 並開 PR', pr: 'PR 已開，交給科長',
+  dev: '開發中', 'pr-ask': '寫完了，等你同意 push 並開 PR', pr: 'PR 已開，交給科長', change: 'PM 在看你的回報', 'change-ask': 'PM 有問題要問你',
 }
 
 // ---------- 動畫時間軸：同一個 beat 不管畫面重蓋幾次，位置都只看「開始後過了幾秒」 ----------

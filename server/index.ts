@@ -163,6 +163,7 @@ const routes: Record<string, Handler> = {
   'POST /api/flow/reply': async req => { const { cardId, text } = await body(req); void flows.reply(String(cardId), String(text || '')); return { ok: true } },
   'POST /api/flow/approve': async req => { const { cardId } = await body(req); flows.approve(String(cardId)); return { ok: true } },
   'POST /api/flow/design': async req => { const { id } = await body(req); return flows.designFiles(String(id)) },
+  'POST /api/flow/change': async req => { const { id, kind, text } = await body(req); await flows.change(String(id), String(kind), String(text || '')); return { ok: true } },
   'POST /api/flow/retry': async req => { const { id } = await body(req); void flows.retry(String(id)); return { ok: true } },
   'POST /api/chief/check': async () => { void chief.check(); return { ok: true } }, // 在背景跑，進度看 chiefReports 文件
   'POST /api/chief/approve': async req => { const { id, sha } = await body(req); return chief.approve(String(id), String(sha)) },

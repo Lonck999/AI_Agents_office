@@ -5,6 +5,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Config } from './config.ts'
 import { sample } from './ai.ts'
+import { run } from './run.ts'
 import { hasTeam } from '../src/domain/flow.ts'
 import type { Beat, ChiefReport, Flow, FlowCard, FlowRole, FlowsDoc, Project } from '../src/domain/types.ts'
 import { createDev, type DevCtx } from './dev.ts'
@@ -27,6 +28,9 @@ export interface FlowDeps {
   openPR?: DevCtx['openPR']
   /** push 完了：請科長來看 */
   onPush?(): void
+  /** 測試用：換掉問 AI、查 PR 狀態 */
+  ask?: <T>(prompt: string) => Promise<T>
+  prState?(url: string): Promise<string>
 }
 
 const now = () => new Date().toISOString()
@@ -74,7 +78,8 @@ export function createFlows(d: FlowDeps) {
     const round = rid()
     for (const text of texts) f.cards.push({ id: rid(), flowId: f.id, dept: f.dept || '', from, kind, text, status: 'open', at: now(), round, ...extra })
   }
-  const dev = createDev({ get, save, beat, cards, project, config: d.config, askJSON: p => askJSON(d.config(), p, 16000), dataDir: d.dataDir, ws: d.ws, coder: d.coder, verify: d.verify, openPR: d.openPR, onPush: d.onPush })
+  const askBig = d.ask || (<T,>(p: string) => askJSON<T>(d.config(), p, 16000))
+  const dev = createDev({ get, save, beat, cards, project, config: d.config, askJSON: askBig, dataDir: d.dataDir, ws: d.ws, coder: d.coder, verify: d.verify, openPR: d.openPR, onPush: d.onPush })
   /** 第 2 階段的步驟在背景跑（不佔專案的步驟佇列，三個人要能同時寫）；出錯記在流程上 */
   function bg(id: string, label: string, fn: () => Promise<unknown>) {
     const f = get(id); if (f && label) save({ ...f, busy: label, error: undefined })
@@ -253,6 +258,61 @@ ${answered.map((c, i) => `${i + 1}. ${c.text}\n   局長：${c.answer}`).join('\
     await saStep(get(f.id)!)
   }
 
+  // ---------- 做完之後：回報 bug、加功能 ----------
+  async function prState(url: string): Promise<string> {
+    const r = await run('gh', ['pr', 'view', url, '--json', 'state', '--jq', '.state'], { timeout: 60000 })
+    return r.ok ? r.out.trim() : fail('查不到上一個 PR 的狀態：' + (r.err || r.out).trim().slice(0, 200))
+  }
+  /** 回傳的 done 是背景工作（PM 開始看），不用等它 */
+  async function change(id: string, kind: string, text: string) {
+    if (kind !== 'bug' && kind !== 'feature') fail('要選是 bug 還是加功能')
+    if (!text.trim()) fail('要寫內容')
+    const ready = () => { const f = get(id) || fail('找不到這個流程'); return f.stage === 'pr' && f.dev?.pr && !f.busy ? f : fail('這個專案還有事情在進行，做完再回報') }
+    const state = await (d.prState || prState)(ready().dev!.pr!)
+    if (state === 'OPEN') fail('上一個 PR 還沒合併。先請科長審完、合併，再做這個，兩批改動才不會混在一起')
+    const f = ready() // 查 PR 的時候可能有變，重讀
+    const past = [...(f.past || []), { title: (f.change?.title || '第一版') + (state === 'MERGED' ? '' : '：PR 沒合併，程式不在 main'), pr: f.dev!.pr!, done: (f.dev!.slices || f.dev!.tasks).map(x => x.title) }]
+    for (const c of f.cards) if (c.status === 'open') Object.assign(c, { status: 'answered', answer: '（PR 已經結束，不用回了）', answeredAt: now() })
+    save({ ...f, stage: 'change', error: undefined, dev: undefined, past, change: { n: past.length, kind, text: text.trim().slice(0, 4000), qa: [], rounds: 0 } })
+    return { done: queue(id, 'PM 在看你的回報…', changeStep) }
+  }
+  async function changeStep(f: Flow) {
+    const ch = f.change!, bug = ch.kind === 'bug', rounds = ch.rounds
+    const r = await askBig<{ done?: boolean; questions?: unknown; title?: string; brief?: string }>(
+`你是「${f.dept}科」的 PM。專案做好之後，局長${bug ? '回報了一個 bug' : '想加功能'}，你要問清楚再交給 SA。
+
+專案：${f.project}
+需求文件：
+${f.pm.requirements || '（沒有）'}
+之前做過：${(f.past || []).map(x => `${x.title}（${x.done.join('、')}）`).join('；')}
+
+局長說：
+${ch.text}
+
+已經問到的：
+${qaText(ch.qa)}
+
+規則：
+- ${bug ? '要知道：怎麼操作會發生、看到什麼、原本應該怎樣、每次都會還是偶爾。跟需求文件對照，如果其實是沒做過的功能，在 brief 裡寫明。' : '要知道：誰會用、要解決什麼、做到什麼程度算完成、跟現有功能怎麼接。跟需求文件有衝突就問清楚。'}
+- 缺重要資訊才問，一次最多 3 題，簡短口語，台灣繁體中文，每題附上你建議的答案，讓局長回「好」就行。
+- 已經問了 ${rounds} 輪，最多 ${MAX_ROUNDS} 輪；夠清楚就不要再問。
+- 清楚了就寫 title（20 字內）和 brief（markdown 條列：${bug ? '重現步驟、實際結果、預期結果、影響範圍' : '目標、使用者、要做的、不做的、怎樣算完成'}）。不要猜原因或指定怎麼寫程式。
+
+還要問：{"done": false, "questions": ["問題1（建議：…）"]}
+清楚了：{"done": true, "title": "短標題", "brief": "markdown"}`)
+    const g = get(f.id)!, qs = strs(r.questions)
+    if (!r.done && qs.length && rounds < MAX_ROUNDS) {
+      g.change!.rounds++
+      cards(g, 'pm', qs); beat(g, { actor: 'pm', kind: 'lounge' })
+      save({ ...g, stage: 'change-ask' }); return
+    }
+    const brief = String(r.brief || '').trim() || [ch.text, ...(ch.qa.length ? [qaText(ch.qa)] : [])].join('\n\n') // 問滿了還沒寫：原話交給 SA，不要弄丟
+    g.change = { ...g.change!, title: String(r.title || ch.text).trim().split('\n')[0].slice(0, 40), brief }
+    beat(g, { actor: 'pm', kind: 'visit', target: 'sa' })
+    save({ ...g, stage: 'approved' })
+    await dev.start(f.id)
+  }
+
   // ---------- 局長在交流區回覆 ----------
   function reply(cardId: string, text: string) {
     const f = all().find(x => x.cards.some(c => c.id === cardId)) || fail('找不到這張卡片')
@@ -277,6 +337,12 @@ ${answered.map((c, i) => `${i + 1}. ${c.text}\n   局長：${c.answer}`).join('\
       g.pm.qa.push(...g.cards.filter(x => x.round === c.round).map(x => ({ q: x.text, a: x.answer || '' })))
       save(g)
       return queue(f.id, 'PM 在整理你的回答…', pmStep)
+    }
+    if (f.stage === 'change-ask') {
+      const g = get(f.id)!
+      g.change!.qa.push(...g.cards.filter(x => x.round === c.round).map(x => ({ q: x.text, a: x.answer || '' })))
+      save(g)
+      return queue(f.id, 'PM 在看你的回答…', changeStep)
     }
     if (f.stage === 'sa-ask') return queue(f.id, 'PM 在看你的回答清不清楚…', g => pmRelay(g, c.round))
   }
@@ -306,7 +372,7 @@ ${answered.map((c, i) => `${i + 1}. ${c.text}\n   局長：${c.answer}`).join('\
   function retry(id: string) {
     const f = get(id) || fail('找不到這個流程')
     const step: Record<string, [string, (f: Flow) => Promise<void>]> = {
-      sort: ['分類角色在想…', sortStep], 'pm-ask': ['PM 在想…', pmStep], 'sa-plan': ['SA 規劃中…', saStep],
+      sort: ['分類角色在想…', sortStep], 'pm-ask': ['PM 在想…', pmStep], 'sa-plan': ['SA 規劃中…', saStep], change: ['PM 在看你的回報…', changeStep], 'change-ask': ['PM 在看你的回答…', changeStep],
     }
     if (f.stage === 'creating' && f.dept) return confirm(id, f.dept, project(f)?.repoName || f.sort.proposal?.repoName || '')
     if (f.stage === 'approved' || (f.stage === 'dev' && !f.dev?.tasks.length)) return bg(id, '', () => dev.start(id))
@@ -332,5 +398,5 @@ ${answered.map((c, i) => `${i + 1}. ${c.text}\n   局長：${c.answer}`).join('\
     return { readme: read('README.md', 20000), html: read('index.html', 400000) }
   }
 
-  return { recover, prIssues, startNew, sortAnswer, seen, confirm, reply, approve, retry, designFiles }
+  return { recover, change, prIssues, startNew, sortAnswer, seen, confirm, reply, approve, retry, designFiles }
 }
