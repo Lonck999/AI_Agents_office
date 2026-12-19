@@ -82,7 +82,7 @@ export function createFlows(d: FlowDeps) {
   const dev = createDev({ get, save, beat, cards, project, config: d.config, askJSON: askBig, dataDir: d.dataDir, ws: d.ws, coder: d.coder, verify: d.verify, openPR: d.openPR, onPush: d.onPush })
   /** 第 2 階段的步驟在背景跑（不佔專案的步驟佇列，三個人要能同時寫）；出錯記在流程上 */
   function bg(id: string, label: string, fn: () => Promise<unknown>) {
-    const f = get(id); if (f && label) save({ ...f, busy: label, error: undefined })
+    const f = get(id); if (f) save({ ...f, ...(label && { busy: label }), error: undefined })
     return fn().catch(e => { const g = get(id); if (g) save({ ...g, busy: undefined, error: (e as Error).message }) })
       .finally(() => { const g = get(id); if (g && label && g.busy === label) save({ ...g, busy: undefined }) })
   }

@@ -1,5 +1,6 @@
 // 專案開發局的本機後端：只聽 127.0.0.1，替代 claude.ai artifact 的資料庫、使用者、AI，另外接使用者自己的 GitHub
 //   node server/index.ts          （npm run dev 會一起開；npm start 會順便把 dist/ 當網站）
+import { randomUUID } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { extname, join, normalize, resolve } from 'node:path'
@@ -11,8 +12,10 @@ import * as github from './github.ts'
 import { createChief } from './chief.ts'
 import { createFlows } from './flow.ts'
 import { createWorkspace } from './workspace.ts'
-import { deptList } from '../src/domain/rules.ts'
-import type { FlowsDoc } from '../src/domain/types.ts'
+import { createApi, createTelegram, readSettings } from './telegram.ts'
+import { run } from './run.ts'
+import { deptList, deptNameError, projectError } from '../src/domain/rules.ts'
+import type { ChiefReportsDoc, FlowsDoc } from '../src/domain/types.ts'
 import type { Project } from '../src/domain/types.ts'
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
@@ -183,6 +186,9 @@ const chief = createChief({
   onIssues: r => { void flows.prIssues(r) }, // 自己開的 PR 被退：交回開發流程修
 })
 
+const floors = () => (store.get(PRIV, 'floors') as { depts?: string[]; hidden?: string[] }) || {}
+const depts = () => deptList(floors().depts || [], floors().hidden || [])
+
 // ---------- 工作流程 ----------
 const flows = createFlows({
   dataDir: DATA, ws: createWorkspace(DATA),
@@ -190,11 +196,44 @@ const flows = createFlows({
   setFlows: doc => store.set(PRIV, 'flows', doc),
   getProjects: () => ((store.get(...PROJECTS) as { list?: Project[] })?.list) || [],
   setProjects: list => store.set(...PROJECTS, { list, updatedAt: new Date().toISOString() }),
-  depts: () => { const f = (store.get(PRIV, 'floors') as { depts?: string[]; hidden?: string[] }) || {}; return deptList(f.depts || [], f.hidden || []) },
+  depts,
   config: () => config.get(),
   syncGithub,
   onPush: () => { void chief.check() }, // push 完馬上請科長看，不用等下一個整點
 })
+
+// ---------- 手機：Telegram（跑過 npm run telegram:setup 才有） ----------
+const tg = readSettings(DATA)
+const telegram = tg && createTelegram({
+  api: createApi(tg.token, fetch, process.env.OFFICE_TELEGRAM_API), user: tg.user, file: join(DATA, 'telegram.json'),
+  flows: () => (store.get(PRIV, 'flows') as FlowsDoc | undefined)?.list || [],
+  reports: () => (store.get(PRIV, 'chiefReports') as ChiefReportsDoc | undefined)?.list || [],
+  act: {
+    approve: flows.approve, reply: flows.reply, sortAnswer: flows.sortAnswer, confirm: flows.confirm, retry: flows.retry, change: flows.change, designFiles: flows.designFiles,
+    merge: chief.approve, depts,
+    addDept(name) {
+      const f = floors(), custom = f.depts || [], hidden = f.hidden || []
+      const err = hidden.includes(name) ? '' : deptNameError(name, depts(), custom.length)
+      if (err) throw new Error(err)
+      store.set(PRIV, 'floors', { ...f, ...(hidden.includes(name) ? { hidden: hidden.filter(x => x !== name) } : { depts: [...custom, name] }), updatedAt: new Date().toISOString() })
+    },
+    addProject(name, desc) {
+      if (!publicConfig(config.get()).ready) throw new Error('AI 或 GitHub 還沒連好，要先在電腦的網頁設定完成。')
+      const list = ((store.get(...PROJECTS) as { list?: Project[] })?.list) || [], err = projectError(name, desc, list.map(p => p.name))
+      if (err) throw new Error(err)
+      store.set(...PROJECTS, { list: [...list, { id: randomUUID(), name, desc, status: 'open', createdAt: new Date().toISOString() }], updatedAt: new Date().toISOString() })
+      flows.startNew()
+    },
+  },
+  // 背景服務才有：更新程式的腳本；成功後結束自己，由系統重開成新版
+  ...(process.env.OFFICE_UPDATE && { update: async () => {
+    const r = await run('/bin/bash', [process.env.OFFICE_UPDATE!], { timeout: 15 * 60e3 })
+    if (!r.ok) throw new Error((r.err || r.out).trim().slice(-500))
+    setTimeout(() => process.exit(0), 3000)
+    return '更新好了，重開中。\n' + r.out.trim().split('\n').at(-1)
+  } }),
+})
+if (telegram) store.onChange((path, id) => { if (path === PRIV && (id === 'flows' || id === 'chiefReports')) void telegram.sync() })
 
 // ---------- 正式版：把 dist/ 當網站 ----------
 const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json' }
@@ -222,4 +261,4 @@ const server = createServer(async (req, res) => {
   if (!h) return send(res, 404, { error: '沒有這個 API' })
   try { send(res, 200, await h(req, res)) } catch (e) { send(res, 400, { error: msg(e) }) }
 })
-server.listen(PORT, '127.0.0.1', () => { console.log(`[office] 後端在 http://127.0.0.1:${PORT}（資料：${DATA}）`); chief.start(); flows.recover(); flows.startNew() })
+server.listen(PORT, '127.0.0.1', () => { console.log(`[office] 後端在 http://127.0.0.1:${PORT}（資料：${DATA}）`); chief.start(); flows.recover(); flows.startNew(); telegram?.start() })

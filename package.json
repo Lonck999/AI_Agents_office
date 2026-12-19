@@ -12,6 +12,7 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",
+    "telegram:setup": "node scripts/telegram-setup.ts",
     "check:sandbox": "node scripts/check-sandbox.ts"
   },
   "dependencies": {
