@@ -42,6 +42,7 @@ export interface DevCtx {
 export const ROLE_DIR: Record<DevRole, string> = { design: 'docs/design', db: 'db', be: 'server', fe: 'web', qa: 'docs/qa' }
 const ORDER: DevRole[] = ['db', 'be', 'fe', 'design']
 const MAX_CHECK = 3
+const MAX_ASK = 2 // 同一件工作回去問給任務的人幾次，還不清楚就問局長
 const MAX_SLICES = 8
 const MAX_REVIEW = 3 // 科長退件最多自動修幾輪
 const MAX_QA = 3 // 瀏覽器測試沒過，最多自動修幾輪
@@ -68,7 +69,7 @@ export function createSlots(n: number) {
 }
 
 /** AI 最後一行的 JSON（{"tests": "pass", "summary": "..."}）；沒有就當成沒說 */
-export function lastJSON(text: string): { tests?: string; summary?: string; ok?: boolean } {
+export function lastJSON(text: string): { tests?: string; summary?: string; ok?: boolean; ask?: string } {
   const m = [...text.matchAll(/\{[^{}]*\}/g)].pop()
   if (!m) return {}
   try { return JSON.parse(m[0]) } catch { return {} }
@@ -248,6 +249,7 @@ ${f.change.brief}
 - 你能用的指令只有：npm install／ci／test／run build／run test／run lint、npx vitest、npx tsc、git status／diff／log，要刪檔用 git rm（不能用 rm）。網路只通 npm。不能用 cd，要在子資料夾跑就用 --prefix，例如 npm test --prefix ${ROLE_DIR[role]}。
 - 你只負責 ${ROLE_DIR[role]}/ 這個資料夾（docs/ 可以加說明）。不要改別人的資料夾，缺東西就在回報裡寫出來。
 - 規格在 docs/spec.md，一定要照規格做；設計稿在 docs/design/（有的話）。
+- 工作或意見不清楚、互相矛盾（例如跟規格、設計稿或另一份指示對不起來），或不是改你資料夾的檔案能做到的（例如要你提供別的東西），不要硬做、不要猜，馬上停下來問給你工作的人：最後一行改成只輸出 {"ask": "你的問題：哪裡不清楚、哪兩處矛盾、你打算怎麼做"}。
 - 回覆用台灣繁體中文。最後一行只輸出 JSON：{"tests": "pass" 或 "fail" 或 "none", "summary": "一句話說你做了什麼"}`
   }
 
@@ -442,6 +444,8 @@ ${f.change?.kind === 'bug' ? BUG_RULES : ''}${hint ? `\n局長給的提示：${h
 ${rules(role)}`)
     })
     if (res.limit || !res.ok) return stuck(id, taskId, res, part === 'own' ? '寫程式' : '串接')
+    const q = lastJSON(res.text).ask?.trim()
+    if (q) return askBack(id, taskId, q, `${t.title}\n${t.detail}`, h => work(id, taskId, part, [hint, h].filter(Boolean).join('\n')), true)
     const sha = await c.ws.commit(dir, f.dept || '', ROLE_NAME[role], `${t.title}${split ? '（先做不用串接的部分）' : part === 'join' ? `（串接${dep}）` : ''}`)
     const j = lastJSON(res.text)
     patch(id, taskId, { files: sha ? await c.ws.changed(dir) : task(id, taskId)?.files, note: j.summary?.slice(0, 200) })
@@ -535,7 +539,7 @@ ${scope(f)}${sliceOf(f) ? '只驗收這個小功能的畫面，後面才要做�
     patch(id, taskId, more ? { status: 'waiting', tries: 0, note: `「${s?.title}」驗收通過，等下一個小功能的畫面` } : { status: 'done', note: '驗收通過', doneAt: now() })
     return kick(id)
   }
-  async function fix(id: string, taskId: string, hint: string) {
+  async function fix(id: string, taskId: string, hint: string): Promise<unknown> {
     patch(id, taskId, { fixing: hint })
     const f = c.get(id)!, t = task(id, taskId)!, dir = c.ws.dirOf(repoOf(f), t.role)
     const res = await slots.run(() => patch(id, taskId, { status: 'queued' }), () => {
@@ -543,13 +547,15 @@ ${scope(f)}${sliceOf(f) ? '只驗收這個小功能的畫面，後面才要做�
       return ai(dir, `你是「${f.dept}科」的${ROLE_NAME[t.role]}工程師。照下面的意見修改：\n${hint}\n${scope(f)}\n${rules(t.role)}`)
     })
     if (res.limit || !res.ok) return stuck(id, taskId, res, '修改')
+    const q = lastJSON(res.text).ask?.trim()
+    if (q) return askBack(id, taskId, q, hint, h => fix(id, taskId, h))
     await c.ws.commit(dir, f.dept || '', ROLE_NAME[t.role], `${t.title}：照意見修改`)
     patch(id, taskId, { fixing: undefined })
     return check(id, taskId)
   }
 
   /** 先拿到整合分支的最新版再修 */
-  async function syncFix(id: string, taskId: string, hint: string) {
+  async function syncFix(id: string, taskId: string, hint: string): Promise<unknown> {
     patch(id, taskId, { fixing: hint })
     const f = c.get(id)!, t = task(id, taskId)!
     const dir = await c.ws.worktree(repoOf(f), t.role, f.dev!.branch)
@@ -668,6 +674,43 @@ ${report}
     c.beat(g, { actor: t.role, kind: 'lounge' })
     c.cards(g, t.role, [`${ROLE_NAME[t.role]}在「${t.title}」${what}時卡住了：${why}。要讓他繼續嗎？可以順便寫提示給他。`], 'approval', { action: 'continue', taskId })
     c.save(g)
+  }
+  /**
+   * 工作不清楚：先回去問給工作的人（科長的意見問科長，其他問 SA），對方用 AI 回答後照著重做；
+   * 對方也說要局長決定、或已經問了 MAX_ASK 次，才到交流區問局長
+   */
+  async function askBack(id: string, taskId: string, question: string, given: string, redo: (hint: string) => Promise<unknown>, fresh = false): Promise<unknown> {
+    const f = c.get(id)!, t = task(id, taskId)!, asks = (t.asks || 0) + 1
+    const giver: 'chief' | 'sa' = given.startsWith('科長') ? 'chief' : 'sa', who = ROLE_NAME[giver]
+    patch(id, taskId, { asks, status: 'waiting', note: `不清楚，回去問${who}` })
+    if (giver === 'sa') { const g = c.get(id)!; c.beat(g, { actor: t.role, kind: 'visit', target: 'sa' }); c.save(g) }
+    let a: { answer?: string; unsure?: boolean; why?: string } = {}
+    if (asks <= MAX_ASK) {
+      try {
+        a = await c.askJSON(`你是「${f.dept}科」的${who}。你交給${ROLE_NAME[t.role]}的${fresh ? '工作' : '意見'}是：
+${given.slice(0, 6000)}
+
+${ROLE_NAME[t.role]}看不懂，回來問你：
+${question.slice(0, 2000)}
+
+${context(f)}
+請回答他，讓他能直接照著做：哪裡要改、哪裡不用改、兩處矛盾時以哪一個為準（規格 docs/spec.md 優先）。你原本的${fresh ? '工作' : '意見'}如果有一部分他根本做不到（例如是你自己這邊看不到東西），就直接說那部分不用做。
+只有真的要局長決定的事（需求本身沒講、要取捨），才回 unsure: true，並在 why 寫要問局長什麼。
+只回 JSON：{"answer": "給他的明確指示", "unsure": false, "why": ""}`)
+      } catch (e) { a = { unsure: true, why: `${who}回答時出錯：${(e as Error).message}` } }
+    }
+    const answer = a.answer?.trim()
+    if (asks > MAX_ASK || a.unsure || !answer) {
+      const why = asks > MAX_ASK ? `已經回去問${who} ${MAX_ASK} 次還是不清楚` : a.why?.trim() || `${who}也沒辦法決定`
+      patch(id, taskId, { status: 'failed', note: `${fresh ? '寫程式' : '修改'}：不清楚，等局長回答`, ...(fresh ? {} : { fixing: given }) })
+      const g = c.get(id)!
+      c.beat(g, { actor: t.role, kind: 'lounge' })
+      c.cards(g, t.role, [`${ROLE_NAME[t.role]}在「${t.title}」不清楚：\n${question}\n\n${why}。請回覆告訴他怎麼做。`], 'approval', { action: 'continue', taskId })
+      c.save(g)
+      return
+    }
+    if (giver === 'sa') { const g = c.get(id)!; c.beat(g, { actor: 'sa', kind: 'visit', target: t.role }); c.save(g) }
+    return redo(`${fresh ? '' : given + '\n'}你回去問了${who}：${question}\n${who}的回答：${answer}`)
   }
   function conflict(id: string, taskId: string, from: string, files: string[]) {
     return stuck(id, taskId, { ok: false, text: '', turns: 0, error: `合併 ${from} 有衝突（${files.join('、') || '不明檔案'}）` }, '串接')

@@ -4,7 +4,7 @@
 import type { Config } from './config.ts'
 import { sample } from './ai.ts'
 import { run } from './run.ts'
-import { ciOf, diffLines, gateOf, isOpenReport, mergedBranchName, parseReview, parseStepRef } from '../src/domain/chief.ts'
+import { ciOf, diffLines, skipGenerated, gateOf, isOpenReport, mergedBranchName, parseReview, parseStepRef } from '../src/domain/chief.ts'
 import { todayStr, urgencyGrade } from '../src/domain/rules.ts'
 import type { ChiefIssue, ChiefReport, ChiefReportsDoc, ChiefReposDoc, Project } from '../src/domain/types.ts'
 
@@ -28,12 +28,13 @@ interface PR {
 }
 
 /** 審 PR 的提示：有規格就多看一路「有沒有照規格做」 */
-export function reviewPrompt(dept: string, repo: string, pr: Pick<PR, 'number' | 'title' | 'headRefName' | 'baseRefName' | 'author' | 'body'>, diff: string, truncated: boolean, spec: string) {
+export function reviewPrompt(dept: string, repo: string, pr: Pick<PR, 'number' | 'title' | 'headRefName' | 'baseRefName' | 'author' | 'body'>, diff: string, truncated: boolean, spec: string, skipped: string[] = []) {
   return `你是「${dept}科」的科長，負責 Code Review。請審查下面這個 GitHub Pull Request，用台灣繁體中文寫報告給局長。
 
 ${spec ? '分兩路看，兩路都要看完：\n一、會造成問題的地方' : '只看會造成問題的地方'}：bug、邏輯錯誤、安全性、資料遺失、效能明顯變差、跟 PR 說明不符、漏掉的錯誤處理。
 ${spec ? `二、有沒有照規格做：PR 說明列出的功能和驗收條件，對照規格（docs/spec.md）逐條看，漏做、做錯、欄位或 API 跟規格不一樣都要列出來，body 開頭寫「不符規格：」。整個漏掉、沒有檔案可以指的，path 寫它該在的資料夾（例如 server/）。PR 說明沒提到要做的，不算漏做。
 ` : ''}不要挑程式風格或個人偏好。真的完全沒問題，issues 就給空陣列。
+issues 是要交給開發者改程式的，每一條都要是他們改檔案就能做到的事。${truncated ? 'diff 太長被截斷了：看不到的部分不要開成 issue（例如「請提供完整 diff」），那是你這邊看不到，不是開發者能改的；在 summary 寫清楚哪些沒看到就好。' : ''}
 
 只回一個 JSON，不要加任何其他文字或 \`\`\`：
 {"ok": true 或 false, "summary": "給局長的報告：這個 PR 改了什麼、${spec ? '有沒有照規格做、' : ''}風險在哪、你的結論（條列，300 字內）", "issues": [{"path": "檔案路徑", "line": 新版本的行號, "body": "問題和建議怎麼改"}]}
@@ -45,7 +46,7 @@ PR #${pr.number}：${pr.title}
 PR 說明：
 ${(pr.body || '（沒有寫）').slice(0, 8000)}
 ${spec ? `\n規格 docs/spec.md${spec.length > MAX_SPEC ? `（太長，只附前 ${MAX_SPEC} 個字元）` : ''}：\n${spec.slice(0, MAX_SPEC)}\n` : ''}
-diff${truncated ? `（太長，只附前 ${MAX_DIFF} 個字元）` : ''}：
+${skipped.length ? `自動產生的檔案沒附上、也不用審：${skipped.join('、')}\n` : ''}diff${truncated ? `（太長，只附前 ${MAX_DIFF} 個字元）` : ''}：
 ${diff}`
 }
 
@@ -88,11 +89,12 @@ export function createChief(d: ChiefDeps) {
 
   /** 叫 AI 看 PR，回傳結論；有問題就在 GitHub 留 review */
   async function review(dept: string, repo: string, pr: PR) {
-    let diff = await gh(['pr', 'diff', String(pr.number), '--repo', repo], undefined, 120000)
+    const raw = await gh(['pr', 'diff', String(pr.number), '--repo', repo], undefined, 120000)
+    let { diff, skipped } = skipGenerated(raw)
     const truncated = diff.length > MAX_DIFF
     if (truncated) diff = diff.slice(0, MAX_DIFF)
     const spec = await specOf(repo, pr.headRefOid)
-    const text = await sample(d.config(), reviewPrompt(dept, repo, pr, diff, truncated, spec), undefined, { timeout: 600000, maxTokens: 4096 })
+    const text = await sample(d.config(), reviewPrompt(dept, repo, pr, diff, truncated, spec, skipped), undefined, { timeout: 600000, maxTokens: 4096 })
     const v = parseReview(text)
     return { ...v, truncated, diff }
   }

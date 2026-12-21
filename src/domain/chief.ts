@@ -15,6 +15,19 @@ export function parseStepRef(body: string | undefined | null) {
 }
 
 /** 從 diff 找出每個檔案「新版本」可以留言的行號（新增行和前後文） */
+/** 自動產生的檔案（lock 檔、打包結果）：審 PR 不用看，留著只會把 diff 撐爆被截斷 */
+export const GENERATED = /(^|\/)(package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?)$|(^|\/)(dist|build|coverage)\/|\.min\.(js|css)$|\.map$/
+/** 把 diff 裡自動產生的檔案拿掉，回傳剩下的 diff 和略過了哪些檔案 */
+export function skipGenerated(diff: string): { diff: string; skipped: string[] } {
+  const parts = diff.split(/^(?=diff --git )/m), skipped: string[] = []
+  const kept = parts.filter(p => {
+    const m = /^diff --git a\/(\S+) b\/(\S+)/.exec(p)
+    if (m && GENERATED.test(m[2])) { skipped.push(m[2]); return false }
+    return true
+  })
+  return { diff: kept.join(''), skipped }
+}
+
 export function diffLines(diff: string) {
   const files = new Map<string, Set<number>>()
   let cur: Set<number> | null = null, line = 0

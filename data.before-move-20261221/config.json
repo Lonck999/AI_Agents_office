@@ -1,0 +1,6 @@
+{
+  "ai": {
+    "provider": "claude-code",
+    "ok": true
+  }
+}

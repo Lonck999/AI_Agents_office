@@ -99,6 +99,8 @@ export interface DevTask {
   files?: string[]; test?: { ok: boolean; out: string; at: string }
   /** 正在照這份意見修改（卡住或後端重開時，接著修的時候還要用）；測試員：上一次瀏覽器測試沒過的報告 */
   fixing?: string
+  /** 這件工作不清楚時回去問過幾次（問給任務的人；問太多次就改問局長） */
+  asks?: number
   /** 測試員寫的瀏覽器測試步驟 */
   qa?: QaPlan
   tries?: number; note?: string; startedAt?: string; doneAt?: string
