@@ -9,7 +9,7 @@ import { todayStr, urgencyGrade } from '../src/domain/rules.ts'
 import type { ChiefIssue, ChiefReport, ChiefReportsDoc, ChiefReposDoc, Project } from '../src/domain/types.ts'
 
 export const CHIEF_EVERY = 60 * 60e3 // 每小時檢查一次
-const MAX_DIFF = 100_000 // 超過就只看前面，而且不請求合併
+const MAX_DIFF = 250_000 // 超過就只看前面，而且不請求合併（約 6 萬 token；測試待辦清單第一版扣掉 lock 檔約 16.6 萬字）
 const MAX_SPEC = 40_000
 const MAX_REVIEWS = 8 // 一輪最多 review 幾個 PR，避免一次用掉太多 AI 額度
 const KEEP_DONE = 60 // 已合併／已關閉的報告保留幾筆
