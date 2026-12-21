@@ -18,9 +18,16 @@ export const SEAT = Object.fromEntries((Object.keys(SEAT_SLOT) as FlowRole[]).ma
 
 const AISLE = TEAM_POD[1] + POD_D / 2 + 1.1 // 隔間門外的走道
 export const ELEV: Pt = [15, -5.6] // 每層的電梯口
-/** 1F：電梯口 → 交流區佈告欄前（PM、SA 站的位置錯開） */
-export const LOBBY_SPOT: Record<FlowRole, Pt> = { pm: [-2.2, -5.0], sa: [-2.2, -7.3], design: [-.9, -4.4], db: [-.9, -6.2], be: [-.9, -8.0], fe: [-.9, -9.8], qa: [.6, -7.6] }
-const lobbyPath = (r: FlowRole): Pt[] => [ELEV, [13, -1.3], [-1.2, -1.3], LOBBY_SPOT[r]]
+/**
+ * 1F：電梯口 → 交流區，在桌子後面站成一排。
+ *   預設視角下，x 每 +1 畫面往右 33px、往下 14px；z 每 -1 往右 26px、往上 33px。
+ *   z 跟著 x 少 0.43，大家在畫面上就是同一條橫線；x 每人差 1.5（畫面上差 65px，比身體寬），才不會疊在一起
+ */
+const ROW: FlowRole[] = ['pm', 'sa', 'design', 'db', 'be', 'fe', 'qa']
+export const LOBBY_SPOT = Object.fromEntries(ROW.map((r, i) => { const x = -2.3 + i * 1.5; return [r, [x, +(-5.8 - .43 * i * 1.5).toFixed(2)]] })) as Record<FlowRole, Pt>
+/** 站在桌子右邊的人要先繞到桌子後面，不然會穿過桌子 */
+const TABLE_BACK: Pt = [-1.1, -6.2]
+const lobbyPath = (r: FlowRole): Pt[] => [ELEV, [13, -1.3], [-1.2, -1.3], ...(LOBBY_SPOT[r][0] > -.6 ? [TABLE_BACK] : []), LOBBY_SPOT[r]]
 /** 1F 佈告欄旁的分類角色（企鵝） */
 export const SORTER: Pt = [-2.5, -9.4]
 
