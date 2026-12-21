@@ -15,7 +15,7 @@ import { floorLobby } from './floors/lobby'
 import { BD, BW, FH, hex, setSeed } from './kit'
 import { LabelPlacer, buildLabels, type Placed } from './labels'
 import { buildPlan } from './plan'
-import { openCards, teamSize } from '../domain/flow'
+import { activeProjects, openCards, teamSize } from '../domain/flow'
 import { chiefCounts } from '../domain/chief'
 import { isLocal } from '../composables/useLocal'
 import { Rig } from './rig'
@@ -81,7 +81,7 @@ export function mountOffice({ stage, store: S }: { stage: HTMLElement; store: St
     const host = S.hostM, mineLocal = isLocal.value && host.key === S.myKey
     const open = openCards(S.flows)
     const waitingFor = (dept: string) => open.filter(c => c.dept === dept).length + chiefCounts(S.chiefReports, dept).request
-    const plan = buildPlan(host, host.key === S.myKey, S.deptList, mineLocal ? teamSize : undefined, mineLocal ? waitingFor : undefined)
+    const plan = buildPlan(host, host.key === S.myKey, S.deptList, mineLocal ? teamSize : undefined, mineLocal ? waitingFor : undefined, mineLocal ? (d: string) => activeProjects(S.flows, S.projects, d) : undefined)
     b = new Build(S, nav, plan)
     rig.build = b
     rig.fitSun(b.top)

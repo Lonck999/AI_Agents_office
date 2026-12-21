@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { along, legAt, legsTotal, openCards, sorterAlert, hasTeam, teamSize, currentTask, roleIcon, wallTasks } from './flow'
+import { activeProjects, along, legAt, legsTotal, openCards, sorterAlert, hasTeam, teamSize, currentTask, roleIcon, wallTasks } from './flow'
 import { chairOut, legsFor, SEAT, ELEV, LOBBY_SPOT } from '../three/team'
 import type { Beat, DevTask, Flow } from './types'
 
@@ -78,5 +78,14 @@ describe('一趟找好幾位', () => {
     // 走路的每一段接著上一段的終點走（不會瞬移）；起身／坐下那兩段本來就是站在椅子前、坐回拉開的椅子
     const walk = legs.filter(l => l.talk || l === legs[legs.length - 3])
     for (let i = 1; i < walk.length; i++) expect(walk[i].path[0]).toEqual(walk[i - 1].path.at(-1))
+  })
+})
+
+describe('activeProjects', () => {
+  it('只算這個科室、佈告欄還沒關的專案', () => {
+    const fl = (id: string, dept?: string) => ({ id, dept }) as unknown as Flow
+    const flows = [fl('a', '工作'), fl('b', '工作'), fl('c', '家庭'), fl('d')]
+    expect(activeProjects(flows, [{ id: 'a', status: 'open' }, { id: 'b', status: 'closed' }], '工作')).toBe(1)
+    expect(activeProjects(flows, [], '家庭')).toBe(1)
   })
 })

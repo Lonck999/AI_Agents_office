@@ -2,7 +2,7 @@
 import * as THREE from 'three'
 import { SOFT, animalOf, waitH } from '../../domain/rules'
 import { chiefCounts } from '../../domain/chief'
-import { DEV_STATUS, hasTeam, ROLE_NAME, roleIcon, teamSize, wallTasks } from '../../domain/flow'
+import { activeProjects, DEV_STATUS, hasTeam, ROLE_NAME, roleIcon, teamSize, wallTasks } from '../../domain/flow'
 import type { FlowRole } from '../../domain/types'
 import type { Actor } from '../actors'
 import { DESK_OFF, DEV_POD, POD_D, POD_OF, POD_W, SEAT, SEAT_SLOT, STAFF_ROW_Z, TEAM_POD } from '../team'
@@ -50,7 +50,7 @@ export function floorDept(b: Build, g: THREE.Group, f: number, r: DeptRoom, i: n
   if (isLocal.value) chief(b, g, f, r.name)
   if (withTeam) team(b, g, f, r.name, glass, r.color)
   b.signAt(g, -2, withTeam ? 4.2 : 3.7, -11.4, { // 有任務牆時招牌掛高一點，別擋到螢幕
-    f, go: id, text: r.name, ...(withTeam ? { act: () => b.nav.openTasks(r.name), aria: r.name + '科任務牆：點開看所有案子和現況' } : {}), n: r.items.length, team: isLocal.value ? teamSize(r.name) : 0, extra: Math.max(0, r.items.length - n),
+    f, go: id, text: r.name, ...(withTeam ? { act: () => b.nav.openTasks(r.name), aria: r.name + '科任務牆：點開看所有案子和現況' } : {}), n: r.items.length, team: isLocal.value ? teamSize(r.name) : 0, proj: isLocal.value && host.key === b.S.myKey ? activeProjects(b.S.flows, b.S.projects, r.name) : undefined, extra: Math.max(0, r.items.length - n),
     oldest: Math.max(0, ...r.items.map(waitH)), color: r.color,
   })
 }
