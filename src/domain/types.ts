@@ -80,10 +80,12 @@ export type FlowStage =
   | 'dev' // 第 2 階段：設計、訂規格、寫程式、自我檢查
   | 'pr-ask' // 寫完了，等局長同意 push 並開 PR
   | 'pr' // PR 開好了，交給科長
+  | 'change' // 做完之後回報 bug／加功能：PM 在看
+  | 'change-ask' // PM 有問題要問局長
   | 'no-team' // 分到的科室還沒有團隊
-export type FlowRole = 'pm' | 'sa' | 'design' | 'db' | 'be' | 'fe'
-/** 第 2 階段寫程式的角色 */
-export type DevRole = 'design' | 'db' | 'be' | 'fe'
+export type FlowRole = 'pm' | 'sa' | 'design' | 'db' | 'be' | 'fe' | 'qa'
+/** 第 2 階段的角色（qa＝測試員：不寫程式，寫瀏覽器測試步驟，交給遙控用的 Claude Code 照著點） */
+export type DevRole = 'design' | 'db' | 'be' | 'fe' | 'qa'
 export type DevStatus = 'todo' | 'queued' | 'coding' | 'waiting' | 'checking' | 'done' | 'failed'
 /** SA 拆出來的一件工作 */
 export interface DevTask {
@@ -91,9 +93,40 @@ export interface DevTask {
   status: DevStatus
   /** 等誰做完才能串接 */
   waitFor?: DevRole
+  /** 屬於哪個小功能（設計是整個專案一份，沒有這個欄位） */
+  slice?: string
   /** 最近改了哪些檔案、測試結果（點角色看） */
   files?: string[]; test?: { ok: boolean; out: string; at: string }
+  /** 正在照這份意見修改（卡住或後端重開時，接著修的時候還要用）；測試員：上一次瀏覽器測試沒過的報告 */
+  fixing?: string
+  /** 測試員寫的瀏覽器測試步驟 */
+  qa?: QaPlan
   tries?: number; note?: string; startedAt?: string; doneAt?: string
+}
+/** 測試員寫給操作瀏覽器的人照著做的步驟 */
+export interface QaPlan {
+  /** 要在哪些資料夾跑哪個 npm script 把網站開起來（照順序） */
+  start: { dir: string; script: string; port?: number }[]
+  url: string
+  steps: { do: string; expect: string }[]
+  /** 測的是整合分支的哪一版 */
+  sha: string
+}
+/** SA 切出來的小功能：從資料庫到畫面一次做完，能單獨展示、單獨測試；一個做完才做下一個 */
+export interface DevSlice {
+  id: string; title: string
+  /** 做完後使用者可以做到什麼、怎麼展示 */
+  delivers: string; demo: string
+  /** 驗收條件（每條至少一個測試） */
+  accept: string[]
+  /** 要等哪幾個小功能先完成 */
+  blockedBy: string[]
+  status: 'todo' | 'doing' | 'done'
+  /** 設計驗收過了 */
+  reviewed?: boolean
+  /** 合回整合分支後，後端跑全部測試的結果 */
+  test?: { ok: boolean; out: string; at: string }
+  doneAt?: string
 }
 export interface FlowCard {
   id: string; flowId: string; dept: string; from: FlowRole
@@ -104,14 +137,26 @@ export interface FlowCard {
   at: string; answeredAt?: string
   /** 哪一輪問的（同一輪全部回完才往下走） */
   round: string
-  /** 按「同意」要做的事：沒寫＝同意架構；design＝同意設計；continue＝讓卡住／超過上限的任務繼續；push＝push 並開 PR */
-  action?: 'design' | 'continue' | 'push'
+  /** 按「同意」要做的事：沒寫＝同意架構；slices＝同意切法；review＝科長退太多次，再修一輪；design＝同意設計；continue＝讓卡住／超過上限的任務繼續；push＝push 並開 PR；qa＝瀏覽器測試（同意＝通過，回覆＝沒過的報告） */
+  action?: 'review' | 'slices' | 'design' | 'continue' | 'push' | 'qa'
   taskId?: string
 }
 /** 一段動畫：角色走去找另一個角色（visit），或下樓到交流區留言（lounge） */
 export interface Beat { id: string; at: string; dept: string; actor: FlowRole; kind: 'visit' | 'lounge'; target?: FlowRole; ask?: boolean
   /** 一趟依序找好幾位（例如 SA 分工作給每個人），全部講完才回座位；有它時 target 是第一位 */
   targets?: FlowRole[] }
+/** 第一版做完之後的一次修 bug 或加功能 */
+export interface Change {
+  /** 第幾次（分支名稱用） */
+  n: number
+  kind: 'bug' | 'feature'
+  text: string
+  qa: { q: string; a: string }[]
+  /** PM 問過幾輪 */
+  rounds: number
+  /** PM 問清楚後寫的 */
+  title?: string; brief?: string
+}
 export interface Flow {
   id: string // = 專案 id
   project: string
@@ -121,7 +166,10 @@ export interface Flow {
   pm: { qa: { q: string; a: string }[]; requirements?: string }
   sa: { qa: { q: string; a: string }[]; feedback: string[]; rev: number; plan?: { stack: string; summary: string; arch: string; flow: string } }
   /** 第 2 階段：整合分支和任務 */
-  dev?: { branch: string; tasks: DevTask[]; spec?: boolean; design?: 'todo' | 'review' | 'approved'; pr?: string }
+  dev?: { branch: string; tasks: DevTask[]; /** 小功能（照先後順序）和現在做到哪一個；舊資料沒有，整個專案當成一個 */ slices?: DevSlice[]; slice?: string; /** 重切時要給 SA 看的上一版和意見 */ sliceAsk?: string; /** 科長退件：看的是哪一版、第幾輪；pending＝還沒分下去修 */ review?: { sha: string; round: number; summary: string; issues: ChiefIssue[]; pending?: boolean }; spec?: boolean; design?: 'todo' | 'review' | 'approved'; pr?: string }
+  change?: Change
+  /** 之前做完的每一批（第一版、每次修改）和它的 PR */
+  past?: { title: string; pr: string; done: string[] }[]
   cards: FlowCard[]
   beats: Beat[]
   busy?: string // 後端正在做什麼（給畫面顯示「SA 規劃中…」）

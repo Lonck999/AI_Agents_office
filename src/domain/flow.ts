@@ -1,12 +1,12 @@
 // 工作流程的共用規則（純函式）：角色名稱、要局長處理的卡片、動畫的時間軸
 import type { Beat, DevStatus, DevTask, Flow, FlowCard, FlowRole } from './types'
 
-export const ROLE_NAME: Record<FlowRole | 'sorter' | 'chief', string> = { sorter: '分類', pm: 'PM', sa: 'SA', design: '設計', db: '資料庫', be: '後端', fe: '前端', chief: '科長' }
+export const ROLE_NAME: Record<FlowRole | 'sorter' | 'chief', string> = { sorter: '分類', pm: 'PM', sa: 'SA', design: '設計', db: '資料庫', be: '後端', fe: '前端', qa: '測試', chief: '科長' }
 /** 目前只有工作科有 PM、SA（其他科室的團隊之後再定） */
 export const TEAM_DEPTS = ['工作']
 export const hasTeam = (dept: string | undefined) => !!dept && TEAM_DEPTS.includes(dept)
 /** 科室固定的團隊角色（不含科長） */
-export const TEAM_ROLES: readonly FlowRole[] = ['pm', 'sa', 'design', 'db', 'be', 'fe']
+export const TEAM_ROLES: readonly FlowRole[] = ['pm', 'sa', 'design', 'db', 'be', 'fe', 'qa']
 /** 本機版每層固定的 AI 角色數：科長＋團隊 */
 /** 科長＋團隊；沒團隊回 0（不顯示「1 位團隊」，那 1 位只是科長） */
 export const teamSize = (dept: string) => (hasTeam(dept) ? 1 + TEAM_ROLES.length : 0)
@@ -24,7 +24,7 @@ export const sortingFlow = (flows: Flow[]) => flows.find(f => f.stage === 'sort'
 export const STAGE_TEXT: Record<Flow['stage'], string> = {
   sort: '分類中', repo: '等你確認科室和 repo', creating: '建 repo 中', 'pm-ask': 'PM 在問需求', 'sa-plan': 'SA 規劃中',
   'sa-ask': 'SA 有疑問，PM 在問你', review: '架構等你確認', approved: '架構已同意，準備開工', 'no-team': '這個科室還沒有團隊',
-  dev: '開發中', 'pr-ask': '寫完了，等你同意 push 並開 PR', pr: 'PR 已開，交給科長',
+  dev: '開發中', 'pr-ask': '寫完了，等你同意 push 並開 PR', pr: 'PR 已開，交給科長', change: 'PM 在看你的回報', 'change-ask': 'PM 有問題要問你',
 }
 
 // ---------- 動畫時間軸：同一個 beat 不管畫面重蓋幾次，位置都只看「開始後過了幾秒」 ----------

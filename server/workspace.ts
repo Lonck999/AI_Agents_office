@@ -1,12 +1,12 @@
 // 第 2 階段的工作資料夾：data/work/<repo>/main 是 clone，每個角色一個 git worktree（data/work/<repo>/<角色>）
 //   規格先 commit 到整合分支，各角色從整合分支開自己的分支；commit、merge 都由這裡做（AI 不碰 git 寫入）
 //   commit 的作者固定用「<科室>科 <角色>」和不存在的信箱，不會用到使用者自己的 git 設定和 email
-import { existsSync, mkdirSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { DevRole } from '../src/domain/types.ts'
 import { run } from './run.ts'
 
-export const ROLE_BRANCH: Record<DevRole, string> = { design: 'feat/design', db: 'feat/db', be: 'feat/api', fe: 'feat/web' }
+export const ROLE_BRANCH: Record<DevRole, string> = { design: 'feat/design', db: 'feat/db', be: 'feat/api', fe: 'feat/web', qa: 'feat/qa' }
 const BOT_EMAIL = 'office-ai@users.noreply.localhost'
 
 /** repo 名稱只留安全字元（當資料夾名稱用） */
@@ -34,6 +34,10 @@ export function createWorkspace(dataDir: string) {
         const r = await run('gh', ['repo', 'clone', full, main], { timeout: 300000 })
         if (!r.ok) throw new Error('clone 失敗：' + (r.err || r.out).trim().slice(0, 300))
       }
+      // 每個 worktree 都會裝套件：專案就算忘了寫 .gitignore 也不要 commit 進去
+      const ex = join(main, '.git', 'info', 'exclude')
+      mkdirSync(join(main, '.git', 'info'), { recursive: true })
+      if (!existsSync(ex) || !/^node_modules\/$/m.test(readFileSync(ex, 'utf8'))) appendFileSync(ex, '\nnode_modules/\n')
       await must(main, ['fetch', 'origin'])
       const has = (await git(main, ['rev-parse', '--verify', '--quiet', integration])).ok
       if (!has) await must(main, ['branch', integration, 'origin/main'])
@@ -47,6 +51,23 @@ export function createWorkspace(dataDir: string) {
       if (role === 'spec') await must(mainOf(full), ['worktree', 'add', dir, integration])
       else await must(mainOf(full), ['worktree', 'add', '-B', branch, dir, integration])
       return dir
+    },
+    /** 從整合分支最新版重新開始（測試員用：不留下任何東西） */
+    async fresh(full: string, role: DevRole, integration: string) {
+      const dir = await this.worktree(full, role, integration)
+      await must(dir, ['checkout', '-q', '-f', '-B', ROLE_BRANCH[role], integration])
+      await must(dir, ['clean', '-fdq'])
+      return dir
+    },
+    async head(dir: string) { return must(dir, ['rev-parse', '--short', 'HEAD']) },
+    /** 開始新的一批（修 bug、加功能）：所有 worktree 換到新的整合分支，上一批沒 commit 的殘留丟掉 */
+    async reset(full: string, integration: string) {
+      for (const role of ['spec', 'design', 'db', 'be', 'fe', 'qa'] as const) {
+        const dir = dirOf(full, role)
+        if (!existsSync(join(dir, '.git'))) continue
+        await must(dir, ['checkout', '-q', '-f', ...(role === 'spec' ? [integration] : ['-B', ROLE_BRANCH[role], integration])])
+        await must(dir, ['clean', '-fdq'])
+      }
     },
     /** 把 AI 改的東西 commit 起來；沒改就回 null */
     async commit(dir: string, dept: string, name: string, msg: string) {
@@ -62,6 +83,12 @@ export function createWorkspace(dataDir: string) {
       const files = (await git(dir, ['diff', '--name-only', '--diff-filter=U'])).out.trim().split('\n').filter(Boolean)
       await git(dir, ['merge', '--abort'])
       return { ok: false as const, conflicts: files, error: (r.err || r.out).trim().slice(0, 300) }
+    },
+    /** 把 GitHub 上這個分支的最新版拉進來（可能有人直接推到 PR 上） */
+    async pull(full: string, dir: string, dept: string, branch: string) {
+      await must(mainOf(full), ['fetch', 'origin', `+refs/heads/${branch}:refs/remotes/origin/${branch}`])
+      const r = await this.merge(dir, dept, 'SA', `origin/${branch}`)
+      if (!r.ok) throw new Error(`拉 GitHub 上的 ${branch} 有衝突：${r.conflicts.join('、') || r.error}`)
     },
     /** 最近一次 commit 改了哪些檔案 */
     async changed(dir: string) {

@@ -81,7 +81,7 @@ function chief(b: Build, g: THREE.Group, f: number, dept: string) {
 
 /**
  * 科室團隊（目前只有工作科）：前排兩座 4 人玻璃隔間——
- *   企劃座：PM（柴犬）、SA（貓咪）、設計（狐狸，貝雷帽），空位留給之後的 QA
+ *   企劃座：PM（柴犬）、SA（貓咪）、設計（狐狸，貝雷帽）、測試（戴眼鏡的熊）
  *   開發座：資料庫、後端、前端（兔子，用毛色和配件區分）
  * 走路、下樓、頭上圖示由 actors.ts 每幀處理
  */
@@ -89,8 +89,9 @@ const TEAM: { role: FlowRole; animal: string; kind?: string; fur?: number; beret
   { role: 'pm', animal: 'shiba' }, { role: 'sa', animal: 'cat' }, { role: 'design', animal: 'fox', beret: 0x8f2b3a },
   { role: 'db', animal: 'bunny', fur: 0xb9b2a6, scarf: 0x3f6fb5 }, { role: 'be', animal: 'bunny', kind: 'codex', fur: 0xf3c48f },
   { role: 'fe', animal: 'bunny', kind: 'code', fur: 0xf7efe4 },
+  { role: 'qa', animal: 'bear', kind: 'codex', fur: 0xd8c3a5 },
 ]
-const DEV_ROLES = new Set<FlowRole>(['design', 'db', 'be', 'fe'])
+const DEV_ROLES = new Set<FlowRole>(['design', 'db', 'be', 'fe', 'qa'])
 function team(b: Build, g: THREE.Group, f: number, dept: string, glass: THREE.Material, color: number) {
   const { S, nav } = b
   for (const pod of [TEAM_POD, DEV_POD]) {

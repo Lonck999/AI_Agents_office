@@ -1,0 +1,123 @@
+// @vitest-environment node
+import { mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, expect, it, vi } from 'vitest'
+import type { ChiefReport, Flow, FlowCard } from '../src/domain/types.ts'
+import { createApi, createTelegram, readSettings, type Api } from './telegram.ts'
+
+const flow = (x: Partial<Flow> = {}): Flow => ({ id: 'p1', project: '記帳', stage: 'dev', dept: '工作', sort: { msgs: [] }, pm: { qa: [] }, sa: { qa: [], feedback: [], rev: 0 }, cards: [], beats: [], updatedAt: '', ...x })
+const card = (id: string, x: Partial<FlowCard> = {}): FlowCard => ({ id, flowId: 'p1', dept: '工作', from: 'pm', kind: 'question', text: '問題 ' + id, status: 'open', at: '', round: 'r', ...x })
+const report = (x: Partial<ChiefReport> = {}): ChiefReport => ({ id: 'o/r#1', dept: '工作', repo: 'o/r', number: 1, title: 'T', url: 'u', author: 'a', branch: 'b', base: 'main', sha: 'aaa', state: 'request', updatedAt: '', ...x })
+
+function setup(flows: Flow[] = []) {
+  const file = join(mkdtempSync(join(tmpdir(), 'office-tg-')), 'telegram.json')
+  const s = { flows, reports: [] as ChiefReport[], broken: false }, sent: string[] = [], docs: string[] = [], logs: string[] = []
+  const close = (id: string, status: 'answered' | 'approved') => { for (const f of s.flows) for (const c of f.cards) if (c.id === id) c.status = status }
+  const act = {
+    approve: vi.fn((id: string) => close(id, 'approved')), reply: vi.fn((id: string) => close(id, 'answered')),
+    sortAnswer: vi.fn(), confirm: vi.fn(), retry: vi.fn((): void => { s.flows[0].error = undefined }), change: vi.fn(async (): Promise<unknown> => ({})),
+    designFiles: vi.fn(() => ({ readme: '', html: '<p>hi' })), merge: vi.fn(async (): Promise<{ note?: string }> => ({ note: '分支改名' })),
+    depts: () => ['工作', '學習'], addDept: vi.fn(), addProject: vi.fn(),
+  }
+  const api: Api = async (_m, p, doc) => { if (s.broken) throw new Error('斷線'); if (doc) docs.push(doc.name); else sent.push(String(p.text)) }
+  const make = () => createTelegram({ api, user: 42, file, flows: () => s.flows, reports: () => s.reports, act, log: x => logs.push(x) })
+  const t = make()
+  return { s, t, act, sent, docs, logs, make, do: async (cmd: string, target: unknown = '', text = '') => { try { return await t.command({ cmd, target, text }) } finally { await t.sync() } } }
+}
+
+describe('傳到手機', () => {
+  it('每件事有編號、只送一次，重開也不重送、編號不重用', async () => {
+    const o = setup([flow({ cards: [card('a', { kind: 'approval', action: 'push' })] })])
+    await o.t.sync(); await o.t.sync(); await o.make().sync()
+    expect(o.sent).toHaveLength(1); expect(o.sent[0]).toContain('👉 回「#1 同意」（同意 push 並開 PR）')
+    o.s.flows[0].cards = [card('b')]; await o.make().sync()
+    expect(o.sent[1]).toContain('👉 回「#2 你的回答」')
+  })
+  it('沒送成功的，連上後會再送', async () => {
+    const o = setup([flow({ cards: [card('a')] })])
+    o.s.broken = true; await o.t.sync(); expect(o.logs).toEqual(['斷線'])
+    o.s.broken = false; await o.t.sync(); expect(o.sent).toHaveLength(1)
+  })
+  it('太長切成幾則，不會漏字', async () => {
+    const o = setup([flow({ cards: [card('a', { text: '字'.repeat(9000) })] })]); await o.t.sync()
+    expect(o.sent).toHaveLength(3); expect(o.sent.join('').match(/字/g)).toHaveLength(9000)
+  })
+  it('設計請示附上可以點的檔案', async () => {
+    const o = setup([flow({ cards: [card('a', { kind: 'approval', action: 'design' })] })]); await o.t.sync()
+    expect(o.docs).toEqual(['design.html'])
+  })
+  it('小功能做好會通知一次；剛接上時以前做好的不補通知', async () => {
+    const sl = (id: string, status: 'todo' | 'done') => ({ id, title: '功能' + id, delivers: '', demo: '', accept: [], blockedBy: [], status })
+    const o = setup([flow({ dev: { branch: 'x', tasks: [], slices: [sl('1', 'done'), sl('2', 'todo')] } })])
+    await o.t.sync(); expect(o.sent).toEqual([])
+    o.s.flows[0].dev!.slices![1].status = 'done'; await o.t.sync(); await o.t.sync()
+    expect(o.sent).toHaveLength(1); expect(o.sent[0]).toContain('2/2「功能2」')
+  })
+})
+
+describe('局長的回覆', () => {
+  it('同意、回答；處理過的編號不能再用；問題不能只說同意', async () => {
+    const o = setup([flow({ cards: [card('a', { kind: 'approval' }), card('b')] })]); await o.t.sync()
+    await o.do('ok', 1); await expect(o.do('ok', 1)).rejects.toThrow('已經處理過'); expect(o.act.approve).toHaveBeenCalledTimes(1)
+    await expect(o.do('ok', 2)).rejects.toThrow('要寫回答'); await expect(o.do('say', 2, ' ')).rejects.toThrow('要寫內容')
+    await o.do('say', '2', '三個人用'); expect(o.act.reply).toHaveBeenCalledWith('b', '三個人用')
+    await expect(o.do('ok', '')).rejects.toThrow(); await expect(o.do('ok', 99)).rejects.toThrow()
+  })
+  it('合併照局長看到的那一版：PR 有新推送，舊編號就沒用（還沒重算完也一樣）', async () => {
+    const o = setup(); o.s.reports = [report()]; await o.t.sync()
+    o.s.reports = [report({ sha: 'bbb' })]
+    await expect(o.do('ok', 1)).rejects.toThrow('已經處理過'); expect(o.act.merge).not.toHaveBeenCalled()
+    o.act.merge.mockImplementationOnce(async () => { o.s.reports = [report({ sha: 'bbb', state: 'merged' })]; return { note: '' } })
+    expect(await o.do('ok', 2)).toContain('合併好了'); expect(o.act.merge).toHaveBeenCalledWith('o/r#1', 'bbb')
+    expect(o.sent).toHaveLength(2)
+  })
+  it('合併失敗會說原因，並用新編號重新請示', async () => {
+    const o = setup(); o.s.reports = [report()]; o.act.merge.mockRejectedValueOnce(new Error('有衝突')); await o.t.sync()
+    await expect(o.do('ok', 1)).rejects.toThrow('有衝突'); expect(o.sent[1]).toMatch(/^#2 /)
+  })
+  it('再試一次後又出同樣的錯，會重新通知', async () => {
+    const o = setup([flow({ error: '沒網路' })]); o.act.retry.mockImplementation(() => {}); await o.t.sync()
+    await o.do('ok', 1); expect(o.sent).toHaveLength(2)
+  })
+  it('分類結果：可以回覆改掉，看不懂就不動、編號還在；同意會建新科室', async () => {
+    const o = setup([flow({ stage: 'repo', sort: { msgs: [], proposal: { dept: '健身', isNew: true, reason: 'r', repoName: 'gym' } } })]); await o.t.sync()
+    await expect(o.do('say', 1, '放到 不存在 的科室')).rejects.toThrow('看不懂'); expect(o.act.confirm).not.toHaveBeenCalled()
+    await o.do('say', 1, '學習 my-gym'); expect(o.act.confirm).toHaveBeenLastCalledWith('p1', '學習', 'my-gym'); expect(o.act.addDept).not.toHaveBeenCalled()
+    await o.do('ok', 2); expect(o.act.addDept).toHaveBeenCalledWith('健身'); expect(o.act.confirm).toHaveBeenLastCalledWith('p1', '健身', 'gym')
+  })
+  it('不同意 push 之後還有路可以回來', async () => {
+    const o = setup([flow({ stage: 'pr-ask', cards: [card('a', { kind: 'approval', action: 'push' })] })]); await o.t.sync()
+    await o.do('say', 1, '先不要'); expect(o.sent[1]).toContain('重新請示'); await o.do('ok', 2); expect(o.act.retry).toHaveBeenCalled()
+  })
+})
+
+describe('指令', () => {
+  it('開專案、回報 bug（專案名稱要對）、看進度', async () => {
+    const o = setup([flow({ stage: 'pr', cards: [card('a')] })]); await o.t.sync()
+    await o.do('new', '相簿', '放照片'); expect(o.act.addProject).toHaveBeenCalledWith('相簿', '放照片')
+    await o.do('bug', '記帳', '日期錯'); expect(o.act.change).toHaveBeenCalledWith('p1', 'bug', '日期錯')
+    await expect(o.do('feature', '記', 'x')).rejects.toThrow('有：記帳'); await expect(o.do('rm', 1)).rejects.toThrow('不認得')
+    const s = await o.do('list'); expect(s).toContain('【記帳】PR 已開'); expect(s).toContain('#1 ')
+  })
+})
+
+describe('連線', () => {
+  it('錯誤訊息不會帶 token', async () => {
+    const api = createApi('1:SECRET', (async (u: string) => { throw new Error('bad ' + u) }) as unknown as typeof fetch)
+    const m = await api('getMe', {}).then(() => '', e => (e as Error).message); expect(m).toContain('***'); expect(m).not.toContain('SECRET')
+  })
+  it('一般用 JSON，檔案用表單', async () => {
+    const got: { url: string; body: unknown }[] = []
+    const api = createApi('1:x', (async (url: string, i: RequestInit) => { got.push({ url, body: i.body }); return Response.json({ ok: true, result: 5 }) }) as unknown as typeof fetch)
+    expect(await api('sendMessage', { a: 1 })).toBe(5); expect(got[0]).toEqual({ url: 'https://api.telegram.org/bot1:x/sendMessage', body: '{"a":1}' })
+    await api('sendDocument', { chat_id: 1 }, { name: 'd.html', content: 'hi' })
+    const f = got[1].body as FormData; expect(f.get('chat_id')).toBe('1'); expect((f.get('document') as File).name).toBe('d.html')
+  })
+  it('設定不完整就不啟動', () => {
+    const f = join(mkdtempSync(join(tmpdir(), 'office-tg-')), 'token.txt')
+    expect(readSettings(f, '42')).toBeNull(); expect(readSettings(undefined, '42')).toBeNull()
+    writeFileSync(f, 'X=1\n'); expect(readSettings(f, '42')).toBeNull()
+    writeFileSync(f, 'TELEGRAM_BOT_TOKEN=1:a\n'); expect(readSettings(f, undefined)).toBeNull(); expect(readSettings(f, 'abc')).toBeNull(); expect(readSettings(f, '42')).toEqual({ token: '1:a', user: 42 })
+  })
+})
