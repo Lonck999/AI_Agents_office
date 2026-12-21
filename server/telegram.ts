@@ -61,7 +61,7 @@ export interface Item {
   info?: boolean
   doc?: () => Doc | null
 }
-const OK_TEXT: Record<string, string> = { slices: '同意這樣切', design: '同意設計', continue: '繼續', review: '再修一輪', push: '同意 push 並開 PR' }
+const OK_TEXT: Record<string, string> = { slices: '同意這樣切', design: '同意設計', continue: '繼續', review: '再修一輪', push: '同意 push 並開 PR', qa: '通過' }
 
 export function itemsOf(flows: Flow[], reports: ChiefReport[], a: Actions): Item[] {
   const out: Item[] = []
@@ -89,7 +89,7 @@ export function itemsOf(flows: Flow[], reports: ChiefReport[], a: Actions): Item
       out.push({
         key: `card:${c.id}`,
         text: `${head}${ROLE_NAME[c.from]}${approval ? '請你決定' : '問你'}：\n${c.text}${plan ? `\n\n技術棧：\n${plan.stack}\n\n說明：\n${plan.summary}` : ''}`
-          + (!approval ? '' : c.action === 'push' ? '\n\n不同意就回原因，會先停著。' : c.action === 'continue' || c.action === 'review' ? '\n\n想給提示就直接回，會帶著提示繼續。' : '\n\n要改就回意見。'),
+          + (!approval ? '' : c.action === 'qa' ? '\n\n回「測」，Claude 會把網站開起來、用瀏覽器照步驟點一遍，再把結果交回來。' : c.action === 'push' ? '\n\n不同意就回原因，會先停著。' : c.action === 'continue' || c.action === 'review' ? '\n\n想給提示就直接回，會帶著提示繼續。' : '\n\n要改就回意見。'),
         ...(approval && { ok: OK_TEXT[c.action || ''] || '同意', onOk: () => { void a.approve(c.id) } }),
         onReply: t => { void a.reply(c.id, t) },
         ...(c.action === 'design' && { doc: () => { const html = a.designFiles(f.id).html; return html ? { name: 'design.html', content: html } : null } }),

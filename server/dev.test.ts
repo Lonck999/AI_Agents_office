@@ -5,7 +5,7 @@ import { basename, join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { Beat, ChiefReport, Flow, FlowCard, Project } from '../src/domain/types.ts'
 import type { CodeResult } from './coder.ts'
-import { createDev, createSlots, lastJSON, normalizeSlices, ROLE_DIR, slicesText, splitIssues } from './dev.ts'
+import { createDev, createSlots, lastJSON, normalizeSlices, parsePlan, qaPassed, ROLE_DIR, slicesText, splitIssues } from './dev.ts'
 import { createWorkspace } from './workspace.ts'
 
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
@@ -49,7 +49,7 @@ describe('第 2 階段的小工具', () => {
 })
 
 /** 假的 AI、假的跑測試、真的本機 git */
-function office(opts: { reject?: boolean; /** 只有一個純後端的小功能 */ one?: boolean } = {}) {
+function office(opts: { reject?: boolean; /** 只有一個純後端的小功能 */ one?: boolean; /** 只有一個有畫面的小功能 */ ui?: boolean } = {}) {
   const d = mkdtempSync(join(tmpdir(), 'office-dev-'))
   const remote = join(d, 'remote.git'), seed = join(d, 'seed')
   execFileSync('git', ['init', '-q', '--bare', '-b', 'main', remote])
@@ -70,6 +70,7 @@ function office(opts: { reject?: boolean; /** 只有一個純後端的小功能 
     const who = basename(dir)
     await sleep(who === 'db' ? 30 : 5)
     if (who === 'spec') { mkdirSync(join(dir, 'docs'), { recursive: true }); writeFileSync(join(dir, 'docs/spec.md'), '# spec') }
+    else if (prompt.includes('科」的測試員')) { running--; return { ok: true, text: '看完了\n{"start": [{"dir": "server", "script": "dev", "port": 3000}, {"dir": "web", "script": "dev", "port": 5173}], "url": "http://localhost:5173/", "steps": [{"do": "按「新增」", "expect": "看到剛記的那筆"}]}', turns: 1 } }
     else if (prompt.includes('請只讀程式碼驗收')) { running--; reviews++; return { ok: true, text: reviews === 1 || opts.reject ? '{"ok": false, "summary": "少了空清單提示"}' : '{"ok": true, "summary": ""}', turns: 1 } } // 第一次驗收退回
     else {
       const sub = ROLE_DIR[who as 'db'] || 'x'
@@ -84,7 +85,7 @@ function office(opts: { reject?: boolean; /** 只有一個純後端的小功能 
     get: () => structuredClone(flow), save: f => { flow = structuredClone(f) }, project: () => proj, config: () => ({}),
     beat: (f, b) => { f.beats.push({ id: rid(), at: '', dept: '工作', ...b } as Beat) },
     cards: (f, from, texts, kind = 'question', extra = {}) => { for (const text of texts) f.cards.push({ id: rid(), flowId: f.id, dept: '工作', from, kind, text, status: 'open', at: '', round: 'r', ...extra } as FlowCard) },
-    askJSON: async <T,>() => ({ hasUI: !opts.one, slices: opts.one ? [{ title: 'API', accept: ['會動'], tasks: [{ role: 'be', title: 'API' }] }] : [
+    askJSON: async <T,>(p: string) => (p.includes('要交給誰修') ? { role: 'be' } : opts.ui ? { hasUI: true, slices: [{ title: '記一筆', accept: ['看得到剛記的'], tasks: [{ role: 'be', title: 'API' }, { role: 'fe', title: '畫面' }] }] } : { hasUI: !opts.one, slices: opts.one ? [{ title: 'API', accept: ['會動'], tasks: [{ role: 'be', title: 'API' }] }] : [
       { title: '記一筆', delivers: '可以記帳', demo: '首頁按新增', accept: ['看得到剛記的'], blockedBy: [], tasks: [{ role: 'db', title: '資料表' }, { role: 'be', title: 'API' }, { role: 'fe', title: '畫面' }] },
       { title: '月報', delivers: '看總額', demo: '打開月報', accept: ['總額正確'], blockedBy: [1], tasks: [{ role: 'be', title: '月報 API' }, { role: 'fe', title: '月報畫面' }] },
       { title: '匯出', delivers: '下載 CSV', demo: 'GET /export', accept: ['拿到 CSV'], blockedBy: [2], tasks: [{ role: 'be', title: '匯出 API' }] },
@@ -95,8 +96,8 @@ function office(opts: { reject?: boolean; /** 只有一個純後端的小功能 
       const key = `${basename(dir)}:${sub}`; verified.push(key)
       const nth = verified.filter(x => x === key).length
       if (key === 'be:server' && nth === 1) return { ok: false, out: '1 failed' } // AI 說過了，其實沒過
-      if (!opts.one && key === 'spec:server' && nth === 2) return { ok: false, out: '合起來壞了' } // 第 2 個小功能整合時沒過
-      if (key === 'spec:web' && nth === 3) return { ok: false, out: '舊畫面壞了' } // 第 3 個小功能（只有後端）弄壞前面的畫面
+      if (!opts.one && !opts.ui && key === 'spec:server' && nth === 2) return { ok: false, out: '合起來壞了' } // 第 2 個小功能整合時沒過
+      if (!opts.ui && key === 'spec:web' && nth === 3) return { ok: false, out: '舊畫面壞了' } // 第 3 個小功能（只有後端）弄壞前面的畫面
       return { ok: true, out: 'ok' }
     },
   })
@@ -181,18 +182,30 @@ describe('第 2 階段整段（假的 AI、本機 git）', () => {
     expect(visits).toContain('be>db'); expect(visits).toContain('db>be')
 
     await dev.approveDesign('p1', designCard.taskId!)
+    // 第 1 個小功能有畫面：合起來測過之後，停下來等用瀏覽器測
+    const qa1 = flow().cards.find(c => c.action === 'qa')!
+    expect(qa1.from).toBe('qa')
+    expect(qa1.text).toContain('server/：npm run dev（port 3000）'); expect(qa1.text).toContain('打開：http://localhost:5173/'); expect(qa1.text).toContain('1. 按「新增」 → 看到剛記的那筆')
+    expect(sliceStatus()).toEqual(['doing', 'todo', 'todo'])
+    expect(full.find(p => p.includes('科」的測試員'))).toContain('現在做的小功能：記一筆')
+    await dev.qaResult('p1', qa1.taskId!, true)
     // 第 2 個小功能整合測試沒過：停下來問局長，不會往下做
     expect(sliceStatus()).toEqual(['done', 'doing', 'todo'])
     const stuckCard = flow().cards.find(c => c.action === 'continue')!
     expect(stuckCard.text).toContain('整合測試')
     await dev.resume('p1', stuckCard.taskId!, '看一下日期')
     expect(full.some(p => p.includes('合起來壞了') && p.includes('看一下日期'))).toBe(true)
+    // 第 2 個小功能也有畫面：瀏覽器測過才往下
+    expect(sliceStatus()).toEqual(['done', 'doing', 'todo'])
+    await dev.qaResult('p1', flow().cards.filter(c => c.action === 'qa').at(-1)!.taskId!, true)
+    expect(flow().cards.filter(c => c.action === 'qa').length).toBe(2) // 第 3 個沒有畫面，不用瀏覽器測
     // 壞掉的是前一個小功能的前端：請他回來修，修好的東西要真的合進整合分支
     expect(sliceStatus()).toEqual(['done', 'done', 'doing'])
     const again = flow().cards.filter(c => c.action === 'continue').at(-1)!
     expect(flow().dev!.tasks.find(t => t.id === again.taskId)).toMatchObject({ role: 'fe', title: '月報畫面' })
     await dev.resume('p1', again.taskId!)
     expect(sliceStatus()).toEqual(['done', 'done', 'done'])
+    expect(flow().cards.filter(c => c.action === 'qa').length).toBe(2)
     expect(() => execFileSync('git', ['-C', ws.mainOf('o/r'), 'merge-base', '--is-ancestor', 'feat/web', 'feat/office-1'])).not.toThrow()
     expect(flow().dev!.tasks.every(t => t.status === 'done')).toBe(true)
     expect(flow().stage).toBe('pr-ask')
@@ -209,4 +222,49 @@ describe('第 2 階段整段（假的 AI、本機 git）', () => {
     expect(count().reviews).toBe(3) // 第 1 個小功能 2 次、第 2 個 1 次、第 3 個沒有畫面不用驗收
     expect(flow().beats.filter(b => b.kind === 'visit' && b.actor === 'design' && b.target === 'fe').length).toBeGreaterThanOrEqual(2)
   }, 30000)
+  it('瀏覽器測試沒過：交給負責的人修 → 合起來再測 → 3 次還沒過就問局長', async () => {
+    const { dev, flow, full } = office({ ui: true })
+    await dev.start('p1'); await dev.approveSlices('p1')
+    await dev.approveDesign('p1', flow().cards.find(c => c.action === 'design')!.taskId!)
+    const qa = () => flow().cards.filter(c => c.action === 'qa')
+    expect(qa().length).toBe(1)
+    const id = qa()[0].taskId!
+    for (let round = 1; round <= 2; round++) {
+      await dev.qaResult('p1', id, false, `第 1 步沒反應${round}`)
+      expect(full.filter(p => p.includes(`第 1 步沒反應${round}`) && p.includes('後端工程師')).length).toBe(1) // 交給判斷出來的人修
+      expect(full.filter(p => p.includes('科」的測試員')).at(-1)).toContain(`第 1 步沒反應${round}`) // 測試員重寫步驟時會重測那裡
+      expect(qa().length).toBe(round + 1)
+      expect(qa().at(-1)!.text).toContain(`第 ${round + 1} 次`)
+      expect(flow().dev!.slices![0].status).toBe('doing')
+    }
+    await dev.qaResult('p1', id, false, '還是不行')
+    const card = flow().cards.at(-1)!
+    expect(card).toMatchObject({ action: 'continue', taskId: id, status: 'open' })
+    expect(card.text).toContain('瀏覽器測了 3 次')
+    expect(qa().length).toBe(3)
+    // 局長給提示繼續：帶著最後一次的回報和提示再修一次、再測
+    await dev.resume('p1', id, '看按鈕的 click')
+    expect(full.some(p => p.includes('還是不行') && p.includes('看按鈕的 click') && p.includes('後端工程師'))).toBe(true)
+    expect(qa().length).toBe(4)
+    await dev.qaResult('p1', id, true)
+    expect(flow().stage).toBe('pr-ask')
+    expect(flow().dev!.tasks.find(t => t.id === id)).toMatchObject({ status: 'done', role: 'qa' })
+    await expect(dev.qaResult('p1', id, true)).rejects.toThrow('不是現在要測的')
+  }, 30000)
+  it('測試員寫的步驟要通過檢查（會交給別人照著跑指令）', () => {
+    const plan = (o: object) => parsePlan('說明\n' + JSON.stringify({ start: [{ dir: 'web', script: 'dev', port: 5173 }], url: 'http://localhost:5173/', steps: [{ do: '按', expect: '看到' }], ...o }), 'abc')
+    expect(plan({})).toMatchObject({ start: [{ dir: 'web', script: 'dev', port: 5173 }], sha: 'abc' })
+    expect(plan({ start: [{ dir: './web/', script: 'dev' }] })).toMatchObject({ start: [{ dir: 'web', script: 'dev' }] })
+    expect(plan({ start: [{ dir: '../x', script: 'dev' }] })).toContain('資料夾不合格式')
+    expect(plan({ start: [{ dir: '/etc', script: 'dev' }] })).toContain('資料夾不合格式')
+    expect(plan({ start: [{ dir: '.git', script: 'dev' }] })).toContain('資料夾不合格式')
+    expect(plan({ start: [{ dir: 'web', script: 'dev; rm -rf ~' }] })).toContain('script 名稱不合格式')
+    expect(plan({ start: [] })).toContain('1～4')
+    expect(plan({ url: 'https://evil.example.com/' })).toContain('只能是本機')
+    expect(plan({ url: 'http://localhost:5173@evil.com/' })).toContain('只能是本機')
+    expect(plan({ steps: [{ do: '按' }] })).toContain('應該看到什麼')
+    expect(parsePlan('沒有 JSON', 'abc')).toContain('沒有寫出')
+    expect(qaPassed('通過')).toBe(true); expect(qaPassed('全部通過，畫面正常')).toBe(true)
+    expect(qaPassed('沒過：第 2 步')).toBe(false); expect(qaPassed('通過了一半，第 3 步失敗')).toBe(false)
+  })
 })

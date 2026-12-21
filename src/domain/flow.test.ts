@@ -35,7 +35,7 @@ describe('工作流程', () => {
     expect(legs.at(-2)).toMatchObject({ chair: 'out', path: [chairOut('pm')] })
     expect(legs.at(-1)).toMatchObject({ chair: 'move', path: [chairOut('pm'), SEAT.pm] })
     expect(chairOut('pm')[1]).toBeGreaterThan(SEAT.pm[1]) // 往後（+z）拉
-    expect(teamSize('工作')).toBe(7); expect(teamSize('家庭')).toBe(0)
+    expect(teamSize('工作')).toBe(8); expect(teamSize('家庭')).toBe(0)
   })
   it('同一排找人：站起來直接斜走過去，不先繞到隔間中間', () => {
     const talk = legsFor({ id: 'b', at: '', dept: '工作', actor: 'sa', kind: 'visit', target: 'pm' }).find(l => l.talk)!

@@ -8,7 +8,7 @@ import { sample } from './ai.ts'
 import { run } from './run.ts'
 import { hasTeam } from '../src/domain/flow.ts'
 import type { Beat, ChiefReport, Flow, FlowCard, FlowRole, FlowsDoc, Project } from '../src/domain/types.ts'
-import { createDev, type DevCtx } from './dev.ts'
+import { createDev, qaPassed, type DevCtx } from './dev.ts'
 import type { Workspace } from './workspace.ts'
 
 export interface FlowDeps {
@@ -332,6 +332,7 @@ ${PM_ASK_RULES}
     if (c.action === 'design') { save(f); return bg(f.id, '', () => dev.design(f.id, c.taskId!, c.answer!)) } // 設計照意見改
     if (c.action === 'continue') { save(f); return bg(f.id, '', () => dev.resume(f.id, c.taskId!, c.answer!)) } // 帶著提示再試
     if (c.action === 'push') { save(f); return } // 不同意 push：先停在這裡，按「再試一次」會重新請示
+    if (c.action === 'qa') { save(f); return bg(f.id, '', () => dev.qaResult(f.id, c.taskId!, qaPassed(c.answer!), c.answer!)) } // 瀏覽器測試的結果
     if (c.kind === 'approval') { // 對架構有意見：SA 照意見改
       f.sa.feedback.push(c.answer)
       save({ ...f, stage: 'sa-plan' })
@@ -364,6 +365,7 @@ ${PM_ASK_RULES}
     if (c.action === 'design') { save(f); return bg(f.id, '', () => dev.approveDesign(f.id, c.taskId!)) }
     if (c.action === 'continue') { save(f); return bg(f.id, '', () => dev.resume(f.id, c.taskId!)) }
     if (c.action === 'push') { save(f); return bg(f.id, '正在 push 並開 PR…', () => dev.push(f.id)) }
+    if (c.action === 'qa') { save(f); return bg(f.id, '', () => dev.qaResult(f.id, c.taskId!, true)) } // 瀏覽器測試通過
     save({ ...f, stage: 'approved' })
     if (hasTeam(f.dept)) return bg(f.id, '', () => dev.start(f.id)) // 架構同意了：第 2 階段開工
   }

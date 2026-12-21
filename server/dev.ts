@@ -6,11 +6,13 @@
 //   - 同時最多 2 個 AI 在跑，其他人排隊；每次最多 15 分鐘或 50 步，超過就到交流區問要不要繼續
 //   - 自我檢查最多 3 次，還不過就到交流區問局長；過不過看後端自己跑的測試（verify.ts），不看 AI 回報的
 //   - commit、merge 由後端做；push 和開 PR 前要局長同意
+//   - 有畫面的小功能合起來、測試過了之後，測試員照驗收條件寫瀏覽器測試步驟；遙控用的 Claude Code 照著點，結果交回來
+//     （AI 辦公室的沙盒裡開不了瀏覽器，所以瀏覽器那一步不在這裡跑）；沒過就交給負責的人修，最多 3 輪
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { ROLE_NAME } from '../src/domain/flow.ts'
-import type { Beat, ChiefIssue, ChiefReport, DevRole, DevSlice, DevTask, Flow, FlowCard, FlowRole, Project } from '../src/domain/types.ts'
+import type { Beat, ChiefIssue, ChiefReport, DevRole, DevSlice, DevTask, Flow, FlowCard, FlowRole, Project, QaPlan } from '../src/domain/types.ts'
 import type { Config } from './config.ts'
 import { code, LIMITS, type CodeResult } from './coder.ts'
 import { run } from './run.ts'
@@ -37,11 +39,12 @@ export interface DevCtx {
 }
 
 /** 每個角色負責的資料夾（避免三個人同時改到同一個檔案） */
-export const ROLE_DIR: Record<DevRole, string> = { design: 'docs/design', db: 'db', be: 'server', fe: 'web' }
+export const ROLE_DIR: Record<DevRole, string> = { design: 'docs/design', db: 'db', be: 'server', fe: 'web', qa: 'docs/qa' }
 const ORDER: DevRole[] = ['db', 'be', 'fe', 'design']
 const MAX_CHECK = 3
 const MAX_SLICES = 8
 const MAX_REVIEW = 3 // 科長退件最多自動修幾輪
+const MAX_QA = 3 // 瀏覽器測試沒過，最多自動修幾輪
 /** 什麼才算有用的測試（做法參考 mattpocock/skills 的 tdd，MIT） */
 const TEST_RULES = `測試要求：
 - 先寫會失敗的測試，再寫剛好讓它通過的程式；一次一個行為
@@ -70,6 +73,47 @@ export function lastJSON(text: string): { tests?: string; summary?: string; ok?:
   if (!m) return {}
   try { return JSON.parse(m[0]) } catch { return {} }
 }
+
+/** 測試員最後一行的測試步驟；不合格式就回原因（這些會交給別人照著跑指令，所以檢查要嚴） */
+export function parsePlan(text: string, sha: string): QaPlan | string {
+  const i = text.lastIndexOf('{"start"'), j = text.lastIndexOf('}')
+  if (i < 0 || j < i) return '測試員沒有寫出測試步驟'
+  let raw: { start?: unknown; url?: unknown; steps?: unknown }
+  try { raw = JSON.parse(text.slice(i, j + 1)) } catch { return '測試員寫的測試步驟格式壞了' }
+  const start = Array.isArray(raw.start) ? raw.start as { dir?: unknown; script?: unknown; port?: unknown }[] : []
+  if (!start.length || start.length > 4) return '要寫 1～4 個開網站的指令'
+  for (const s of start) {
+    const dir = typeof s?.dir === 'string' ? s.dir.replace(/^\.\/|\/$/g, '') || '.' : ''
+    if (!/^[\w.-]+(\/[\w.-]+)*$/.test(dir) || dir.split('/').some(p => p === '..' || (p.startsWith('.') && p !== '.'))) return `開網站的資料夾不合格式：${String(s?.dir)}`
+    if (typeof s.script !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9:_-]*$/.test(s.script)) return `npm script 名稱不合格式：${String(s?.script)}`
+    if (s.port !== undefined && !(Number.isInteger(s.port) && (s.port as number) >= 1024 && (s.port as number) <= 65535)) return `port 不合格式：${String(s.port)}`
+    s.dir = dir
+  }
+  const url = typeof raw.url === 'string' ? raw.url.trim() : ''
+  if (!/^http:\/\/(localhost|127\.0\.0\.1):\d{4,5}(\/\S*)?$/.test(url)) return `網址只能是本機（http://localhost:port）：${url}`
+  const steps = (Array.isArray(raw.steps) ? raw.steps : []) as { do?: unknown; expect?: unknown }[]
+  const ok = steps.filter(x => typeof x?.do === 'string' && x.do.trim() && typeof x.expect === 'string' && x.expect.trim())
+  if (!ok.length || ok.length !== steps.length) return '每一步都要寫「做什麼」和「應該看到什麼」'
+  if (steps.length > 30) return '測試步驟太多（最多 30 步）'
+  return {
+    start: start.map(s => ({ dir: s.dir as string, script: s.script as string, ...(s.port !== undefined && { port: s.port as number }) })),
+    url, steps: ok.map(x => ({ do: (x.do as string).trim().slice(0, 300), expect: (x.expect as string).trim().slice(0, 300) })), sha,
+  }
+}
+/** 給操作瀏覽器的人看的卡片 */
+export function qaCardText(title: string, full: string, branch: string, plan: QaPlan, round: number) {
+  return [
+    `「${title}」要用瀏覽器測了${round > 1 ? `（第 ${round} 次）` : ''}。`,
+    `repo：${full}，分支 ${branch}（${plan.sha}）`,
+    '怎麼開：', ...plan.start.map(s => `- ${s.dir}/：npm run ${s.script}${s.port ? `（port ${s.port}）` : ''}`),
+    `打開：${plan.url}`,
+    '步驟：', ...plan.steps.map((s, i) => `${i + 1}. ${s.do} → ${s.expect}`),
+    '',
+    '全部都對就按「通過」（或回「通過」）；有不對的就回「沒過：第幾步、做了什麼、看到什麼」。',
+  ].join('\n')
+}
+/** 回覆是不是「通過」 */
+export const qaPassed = (text: string) => /^\s*(全部)?(通過|pass(ed)?)/i.test(text) && !/沒過|不通過|失敗/.test(text)
 
 /**
  * SA 切出來的小功能：照「要等誰」排好先後順序，每個小功能裡每個角色最多一件。
@@ -159,9 +203,9 @@ export function createDev(c: DevCtx) {
   }
   const task = (id: string, taskId: string) => c.get(id)?.dev?.tasks.find(x => x.id === taskId)
   /** 現在這個小功能的工作（舊資料沒有切，整個專案當成一個小功能） */
-  const current = (f: Flow) => (f.dev?.tasks || []).filter(x => x.role !== 'design' && x.slice === f.dev!.slice)
-  /** 某個角色現在的工作：設計整個專案一份，其他人看現在的小功能 */
-  const taskOf = (f: Flow, role: DevRole) => (role === 'design' ? f.dev?.tasks.find(x => x.role === role) : current(f).find(x => x.role === role))
+  const current = (f: Flow) => (f.dev?.tasks || []).filter(x => x.role !== 'design' && x.role !== 'qa' && x.slice === f.dev!.slice)
+  /** 某個角色現在的工作：設計整個專案一份，測試員一個小功能一份，其他人看現在的小功能 */
+  const taskOf = (f: Flow, role: DevRole) => (role === 'design' ? f.dev?.tasks.find(x => x.role === role) : role === 'qa' ? f.dev?.tasks.find(x => x.role === role && x.slice === f.dev!.slice) : current(f).find(x => x.role === role))
   const sliceOf = (f: Flow) => f.dev?.slices?.find(x => x.id === f.dev!.slice)
 
   /** 這次只做哪個小功能 */
@@ -339,12 +383,14 @@ ${rules('design')}`)
       if (taskOf(g, 'design')!.status === 'failed') return
       return guard('review:' + (g.dev!.slice || id), () => review(id, taskOf(g, 'design')!.id))
     }
+    // 瀏覽器測試的步驟寫好了在等結果（或卡住了）：不要再合一次、再出一張卡
+    const q = taskOf(g, 'qa'); if (q && q.status !== 'todo' && q.status !== 'done') return
     await guard('integrate:' + (g.dev!.slice || id), () => integrate(id))
   }
   /** 開工過的小功能全部做完了沒：前面小功能的人可能被叫回來修，他還沒修好就不能往下 */
   function settled(f: Flow) {
     const todo = new Set(f.dev!.slices?.filter(x => x.status === 'todo').map(x => x.id))
-    return f.dev!.tasks.every(t => t.role === 'design' || t.status === 'done' || (!!t.slice && todo.has(t.slice)))
+    return f.dev!.tasks.every(t => t.role === 'design' || t.role === 'qa' || t.status === 'done' || (!!t.slice && todo.has(t.slice)))
   }
   /** 這個小功能有畫面，而且設計還沒驗收過 */
   function needReview(f: Flow) {
@@ -545,6 +591,75 @@ ${scope(f)}${sliceOf(f) ? '只驗收這個小功能的畫面，後面才要做�
     await kick(id)
   }
 
+  // ---------- 測試員：寫瀏覽器測試步驟 → 遙控用的 Claude Code 照著點 → 結果交回來 ----------
+  async function qaPlan(id: string, hint = ''): Promise<unknown> {
+    const f = c.get(id)!, full = repoOf(f), s = sliceOf(f) || fail('找不到現在的小功能')
+    let t = taskOf(f, 'qa')
+    if (!t) {
+      t = { id: rid(), role: 'qa', slice: s.id, status: 'todo', title: `瀏覽器測試：${s.title}`.slice(0, 40), detail: '照驗收條件寫瀏覽器測試步驟，交給 Claude 用瀏覽器照著點' }
+      f.dev!.tasks.push(t); c.save(f)
+    }
+    const taskId = t.id, last = t.fixing, round = (t.tries || 0) + 1
+    // 每次都從整合分支最新版重新開始，測試員改到的東西不會留下來
+    const dir = await c.ws.fresh(full, 'qa', f.dev!.branch), sha = await c.ws.head(dir)
+    const g0 = c.get(id)!; c.beat(g0, { actor: 'qa', kind: 'visit', target: 'fe' }); c.save(g0)
+    const res = await slots.run(() => patch(id, taskId, { status: 'queued', note: '排隊寫測試步驟' }), () => {
+      patch(id, taskId, { status: 'checking', note: '寫瀏覽器測試步驟' })
+      return ai(dir, `你是「${f.dept}科」的測試員。這個小功能已經跟其他人的程式合起來，單元測試也都過了。接下來會有人用真的瀏覽器，照使用者的角度把它點一遍。你的工作是讀程式碼，寫出給那個人照著做的測試步驟。
+${context(f)}
+${scope(f)}${last ? `上一次用瀏覽器測沒過，回報是：
+${last}
+負責的人說已經修好了。這次的步驟一定要包含重測那個地方。
+` : ''}${hint ? `局長給的提示：${hint}
+` : ''}
+怎麼寫（做法參考 affaan-m/ECC 的 e2e-runner，MIT）：
+1. start：要把網站開起來，在哪些資料夾跑哪個 npm script（只能用那個資料夾的 package.json 裡已經有的 script，例如 dev），各開在哪個 port。後端、前端都要開就都列，照啟動順序；要先建資料庫或放測試資料的，也用 package.json 裡的 script 列在最前面。
+2. url：全部開好之後，瀏覽器要打開的網址，只能是 http://localhost:port 開頭。
+3. steps：照使用者真的會做的順序，每條驗收條件至少一步。每步寫「做什麼」（點哪個按鈕、在哪一格輸入什麼）和「應該看到什麼」（看得到、可以檢查的結果）。
+4. 正常的流程之外也要測：必填沒填就送出、輸入不合規定的值、沒有資料時的畫面、重新整理後資料還在不在（有存資料的話）。
+5. 只用畫面上看得到的字描述（按鈕文字、標題、提示文字），不要寫程式裡的變數、class 或 id。看程式確認那些字真的會出現在畫面上，不確定的就不要寫。
+6. 只測這個小功能和它會影響到的地方，最多 20 步。
+不要改任何檔案，也不要裝套件。回覆用台灣繁體中文。最後一行只輸出 JSON（寫在同一行）：{"start": [{"dir": "server", "script": "dev", "port": 3000}, {"dir": "web", "script": "dev", "port": 5173}], "url": "http://localhost:5173/", "steps": [{"do": "做什麼", "expect": "應該看到什麼"}]}`)
+    })
+    if (res.limit || !res.ok) return stuck(id, taskId, res, '寫測試步驟')
+    const plan = parsePlan(res.text, sha)
+    if (typeof plan === 'string') return stuck(id, taskId, { ok: false, text: '', turns: 0, error: plan }, '寫測試步驟')
+    patch(id, taskId, { status: 'waiting', qa: plan, note: '等 Claude 用瀏覽器照步驟測' })
+    const g = c.get(id)!
+    c.beat(g, { actor: 'qa', kind: 'lounge' })
+    c.cards(g, 'qa', [qaCardText(s.title, full, g.dev!.branch, plan, round)], 'approval', { action: 'qa', taskId })
+    c.save(g)
+  }
+  /** 瀏覽器測完了：通過就做下一個小功能；沒過就交給負責的人修，修好再測 */
+  async function qaResult(id: string, taskId: string, pass: boolean, report = '') {
+    const f = c.get(id)!, t = task(id, taskId) || fail('找不到這件工作')
+    if (t.role !== 'qa' || t.slice !== f.dev!.slice || t.status === 'done') fail('這個瀏覽器測試已經不是現在要測的了')
+    if (pass) {
+      patch(id, taskId, { status: 'done', note: '瀏覽器測試通過', doneAt: now(), fixing: undefined, test: { ok: true, out: report || '通過', at: now() } })
+      return sliceDone(id)
+    }
+    const round = (t.tries || 0) + 1
+    patch(id, taskId, { tries: round, fixing: report, test: { ok: false, out: report, at: now() } })
+    if (round >= MAX_QA) return stuck(id, taskId, { ok: false, text: '', turns: 0, error: `瀏覽器測了 ${MAX_QA} 次還是沒過（${report.slice(0, 300)}）` }, '瀏覽器測試')
+    return qaFix(id, taskId, report)
+  }
+  async function qaFix(id: string, taskId: string, report: string) {
+    const f = c.get(id)!, mine = current(f)
+    const pick = await c.askJSON<{ role?: string }>(`瀏覽器測試沒過，要交給誰修？
+這個小功能的工作：
+${mine.map(t => `- ${t.role}（${ROLE_NAME[t.role]}）：${t.title}`).join('\n')}
+測試的回報：
+${report}
+
+只能從上面的角色選一個。畫面顯示、操作不對通常是 fe；資料沒存到、API 回錯是 be；資料庫結構、查詢錯是 db。
+只輸出 JSON：{"role": "fe"}`).catch(() => ({} as { role?: string }))
+    const who = mine.find(x => x.role === pick.role) || mine.find(x => x.role === 'fe') || mine.at(-1) || fail('找不到可以修的人')
+    patch(id, taskId, { status: 'todo', note: `沒過，等${ROLE_NAME[who.role]}修好再測` }) // todo：修好合起來後要再測
+    const g = c.get(id)!; c.beat(g, { actor: 'qa', kind: 'visit', target: who.role }); c.save(g)
+    patch(id, who.id, { status: 'queued', tries: 0, note: '照瀏覽器測試的結果修改' })
+    return guard(who.id, () => syncFix(id, who.id, `瀏覽器測試沒過（照測試員的步驟用真的瀏覽器點出來的）：\n${report}`)).then(() => kick(id))
+  }
+
   // ---------- 卡住了：到交流區問局長 ----------
   function stuck(id: string, taskId: string, res: CodeResult, what: string) {
     const why = res.limit === 'time' ? `跑了 ${LIMITS.minutes} 分鐘還沒做完` : res.limit === 'turns' ? `用完 ${LIMITS.turns} 步還沒做完` : res.error || '出錯了'
@@ -564,6 +679,7 @@ ${scope(f)}${sliceOf(f) ? '只驗收這個小功能的畫面，後面才要做�
     patch(id, taskId, { status: 'todo', tries: 0 })
     if (t.role === 'design' && f.dev!.design !== 'approved') return guard(taskId, () => design(id, taskId, hint))
     if (t.role === 'design') { patch(id, taskId, { status: 'waiting', note: '等驗收' }); return kick(id) } // 設計同意後卡住的只會是驗收
+    if (t.role === 'qa') return n.startsWith('瀏覽器測試') && t.fixing ? qaFix(id, taskId, t.fixing + (hint ? `\n局長給的提示：${hint}` : '')) : guard('integrate:' + (t.slice || id), () => qaPlan(id, hint))
     if (n.startsWith('訂規格')) return spec(id)
     if (t.fixing) return guard(taskId, () => syncFix(id, taskId, t.fixing + (hint ? `\n局長給的提示：${hint}` : '')))
     if (n.startsWith('自我檢查') || n.startsWith('修改')) return guard(taskId, () => check(id, taskId, hint))
@@ -605,7 +721,14 @@ ${scope(f)}${sliceOf(f) ? '只驗收這個小功能的畫面，後面才要做�
     } finally { c.save({ ...c.get(id)!, busy: undefined }) }
     const g = c.get(id)!, s = sliceOf(g)
     if (!s) return finish(id)
-    Object.assign(s, { status: 'done', doneAt: now(), test: { ok: true, out: outs.join('\n\n').slice(-3000), at: now() } })
+    s.test = { ok: true, out: outs.join('\n\n').slice(-3000), at: now() }; c.save(g)
+    // 有畫面的小功能：還要用真的瀏覽器測過（修科長退件時不再測：那時每個小功能都測過了）
+    if (!g.dev!.review && g.dev!.tasks.some(t => t.slice === s.id && t.role === 'fe') && taskOf(g, 'qa')?.status !== 'done') return qaPlan(id)
+    return sliceDone(id)
+  }
+  async function sliceDone(id: string) {
+    const g = c.get(id)!, s = sliceOf(g)!
+    Object.assign(s, { status: 'done', doneAt: now() })
     const next = g.dev!.slices!.find(x => x.status === 'todo')
     if (next) {
       next.status = 'doing'; g.dev!.slice = next.id
@@ -649,11 +772,11 @@ ${scope(f)}${sliceOf(f) ? '只驗收這個小功能的畫面，後面才要做�
     return (f: Flow) => {
       if (!f.dev) return
       for (const t of f.dev.tasks) if (['coding', 'checking', 'queued'].includes(t.status)) {
-        const what = t.fixing ? '修改' : t.note?.startsWith('自我檢查') ? '自我檢查' : t.note?.includes('規格') ? '訂規格' : t.note?.includes('驗收') ? '驗收' : '寫程式'
+        const what = t.role === 'qa' ? '寫測試步驟' : t.fixing ? '修改' : t.note?.startsWith('自我檢查') ? '自我檢查' : t.note?.includes('規格') ? '訂規格' : t.note?.includes('驗收') ? '驗收' : '寫程式'
         stuck(f.id, t.id, { ok: false, text: '', turns: 0, error: '做到一半後端重開過' }, what)
       }
     }
   }
 
-  return { start, approveSlices, approveDesign, design, resume, push, finish, kick, receiveReview, fixReview, recover: recover() }
+  return { start, approveSlices, approveDesign, design, resume, push, finish, kick, receiveReview, fixReview, qaResult, recover: recover() }
 }

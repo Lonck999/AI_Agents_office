@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import type { DevRole } from '../src/domain/types.ts'
 import { run } from './run.ts'
 
-export const ROLE_BRANCH: Record<DevRole, string> = { design: 'feat/design', db: 'feat/db', be: 'feat/api', fe: 'feat/web' }
+export const ROLE_BRANCH: Record<DevRole, string> = { design: 'feat/design', db: 'feat/db', be: 'feat/api', fe: 'feat/web', qa: 'feat/qa' }
 const BOT_EMAIL = 'office-ai@users.noreply.localhost'
 
 /** repo 名稱只留安全字元（當資料夾名稱用） */
@@ -52,9 +52,17 @@ export function createWorkspace(dataDir: string) {
       else await must(mainOf(full), ['worktree', 'add', '-B', branch, dir, integration])
       return dir
     },
+    /** 從整合分支最新版重新開始（測試員用：不留下任何東西） */
+    async fresh(full: string, role: DevRole, integration: string) {
+      const dir = await this.worktree(full, role, integration)
+      await must(dir, ['checkout', '-q', '-f', '-B', ROLE_BRANCH[role], integration])
+      await must(dir, ['clean', '-fdq'])
+      return dir
+    },
+    async head(dir: string) { return must(dir, ['rev-parse', '--short', 'HEAD']) },
     /** 開始新的一批（修 bug、加功能）：所有 worktree 換到新的整合分支，上一批沒 commit 的殘留丟掉 */
     async reset(full: string, integration: string) {
-      for (const role of ['spec', 'design', 'db', 'be', 'fe'] as const) {
+      for (const role of ['spec', 'design', 'db', 'be', 'fe', 'qa'] as const) {
         const dir = dirOf(full, role)
         if (!existsSync(join(dir, '.git'))) continue
         await must(dir, ['checkout', '-q', '-f', ...(role === 'spec' ? [integration] : ['-B', ROLE_BRANCH[role], integration])])
