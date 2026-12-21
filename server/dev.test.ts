@@ -170,6 +170,7 @@ describe('第 2 階段整段（假的 AI、本機 git）', () => {
     const byRole = () => Object.fromEntries(flow().dev!.tasks.filter(t => !t.slice || t.slice === flow().dev!.slice).map(t => [t.role, t.status]))
     const sliceStatus = () => flow().dev!.slices!.map(x => x.status)
     expect(byRole()).toMatchObject({ db: 'done', be: 'done', fe: 'waiting', design: 'waiting' })
+    expect(full.some(p => p.includes('UI/UX 設計師') && p.includes('各做 2 種版本'))).toBe(true) // PM 留下的畫面問題，設計師做出版本給局長比
     expect(sliceStatus()).toEqual(['doing', 'todo', 'todo'])
     expect(full.some(p => p.includes('現在做的小功能：月報'))).toBe(false) // 第 1 個沒做完，不會偷跑第 2 個
     // 後端先做完自己的部分 → 走去跟資料庫說「先等你」；資料庫做完 → 走去通知後端

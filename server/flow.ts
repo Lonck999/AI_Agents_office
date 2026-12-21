@@ -38,6 +38,11 @@ const rid = () => Math.random().toString(36).slice(2, 10)
 function fail(msg: string): never { throw new Error(msg) }
 const REVIEW_LABEL = '科長退件，大家在修…'
 const MAX_ROUNDS = 4 // 同一件事最多來回幾輪，避免 AI 一直問
+const PM_MAX_ROUNDS = 8 // PM 問需求要準，寧可多問；一輪題目會變少，所以輪數放寬
+/** PM 問需求的共同規則：照順序問、看得到才答得出的留給設計 */
+const PM_ASK_RULES = `- 只問局長現在就答得出來的題目；答案要看別題結果的，等那題答完下一輪再問，所以一輪少於 3 題沒關係。
+- 寧可多問也要問準，不要為了少問而自己猜。局長回「不知道」就寫進未決事項，不要硬要答案。
+- 畫面長相、版面、操作手感這類要看到東西才答得出來的，不要問，寫進未決事項，註明「交給設計師做出來再決定」。`
 
 /** 叫 AI 回 JSON（會多包文字或 ``` 也沒關係） */
 async function askJSON<T>(cfg: Config, prompt: string, maxTokens = 4096): Promise<T> {
@@ -173,7 +178,8 @@ ${qaText(f.pm.qa)}
 規則：
 - 先檢查已經問到的答案清不清楚；不清楚的要追問。
 - 還缺重要資訊就再問（一次最多 3 題，簡短口語，台灣繁體中文）：使用者是誰、要解決什麼問題、核心功能、資料、平台、時程、限制。
-- 已經問了 ${rounds} 輪，最多 ${MAX_ROUNDS} 輪；夠寫需求就不要再問。
+${PM_ASK_RULES}
+- 已經問了 ${rounds} 輪，最多 ${PM_MAX_ROUNDS} 輪；每一項都清楚了才寫需求。
 - 都清楚了就寫一份需求文件給 SA（markdown，條列：目標、使用者、功能清單、非功能需求、限制、未決事項）。
 
 還要問：{"done": false, "questions": ["問題1", "問題2"]}
@@ -295,13 +301,14 @@ ${qaText(ch.qa)}
 規則：
 - ${bug ? '要知道：怎麼操作會發生、看到什麼、原本應該怎樣、每次都會還是偶爾。跟需求文件對照，如果其實是沒做過的功能，在 brief 裡寫明。' : '要知道：誰會用、要解決什麼、做到什麼程度算完成、跟現有功能怎麼接。跟需求文件有衝突就問清楚。'}
 - 缺重要資訊才問，一次最多 3 題，簡短口語，台灣繁體中文，每題附上你建議的答案，讓局長回「好」就行。
-- 已經問了 ${rounds} 輪，最多 ${MAX_ROUNDS} 輪；夠清楚就不要再問。
-- 清楚了就寫 title（20 字內）和 brief（markdown 條列：${bug ? '重現步驟、實際結果、預期結果、影響範圍' : '目標、使用者、要做的、不做的、怎樣算完成'}）。不要猜原因或指定怎麼寫程式。
+${PM_ASK_RULES}
+- 已經問了 ${rounds} 輪，最多 ${PM_MAX_ROUNDS} 輪；每一項都清楚了才寫 brief。
+- 清楚了就寫 title（20 字內）和 brief（markdown 條列：${bug ? '重現步驟、實際結果、預期結果、影響範圍、未決事項' : '目標、使用者、要做的、不做的、怎樣算完成、未決事項'}）。不要猜原因或指定怎麼寫程式。
 
 還要問：{"done": false, "questions": ["問題1（建議：…）"]}
 清楚了：{"done": true, "title": "短標題", "brief": "markdown"}`)
     const g = get(f.id)!, qs = strs(r.questions)
-    if (!r.done && qs.length && rounds < MAX_ROUNDS) {
+    if (!r.done && qs.length && rounds < PM_MAX_ROUNDS) {
       g.change!.rounds++
       cards(g, 'pm', qs); beat(g, { actor: 'pm', kind: 'lounge' })
       save({ ...g, stage: 'change-ask' }); return

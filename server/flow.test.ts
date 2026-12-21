@@ -62,6 +62,7 @@ describe('第一版做完之後', () => {
     expect(o.flow()).toMatchObject({ stage: 'change-ask', past: [{ title: '第一版', done: ['API'] }] })
     await o.flows.reply(o.card().id, '好')
     expect(o.asks.at(-2)).toContain('每次都會嗎？'); expect(o.asks.at(-2)).toContain('答：好')
+    expect(o.asks.at(-2)).toContain('交給設計師做出來再決定'); expect(o.asks.at(-2)).toContain('最多 8 輪') // 要準不要快：照順序問、看得到才答得出的留給設計
     expect(o.asks.at(-1)).toContain('重現：選 1 號'); expect(o.asks.at(-1)).toContain('一個 bug 就是一個小功能')
     expect(o.code.length).toBe(before) // 局長同意切法前不動工
     await o.ship()
