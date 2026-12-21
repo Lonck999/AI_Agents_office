@@ -49,4 +49,13 @@ describe('樓層表', () => {
     expect(p.desc[3]).toBe('工作・7 位團隊・0 件案子')
     expect(p.desc[4]).toBe('家庭・1 位團隊・0 件案子')
   })
+  it('本機版：有事情等局長決定就接在後面，0 件不顯示', () => {
+    const p = buildPlan(host([]), true, ['工作', '家庭'], d => d === '工作' ? 8 : 0, d => d === '工作' ? 2 : 0)
+    expect(p.desc[3]).toBe('工作・8 位團隊・0 件案子・2 件事情待你決策')
+    expect(p.desc[4]).toBe('家庭・0 件案子')
+  })
+  it('本機版：改成顯示團隊手上的專案數', () => {
+    const p = buildPlan(host([item('a', '工作')]), true, ['工作'], () => 8, () => 1, d => d === '工作' ? 2 : 0)
+    expect(p.desc[3]).toBe('工作・8 位團隊・2 個專案進行中・1 件事情待你決策')
+  })
 })

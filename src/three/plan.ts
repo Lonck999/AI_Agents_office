@@ -12,7 +12,8 @@ export interface Plan {
 }
 
 /** 自己看：每個科室一層（「其他」有案件才出現）；朋友看：只有一層承辦區，不洩漏分類 */
-export function buildPlan(host: Member, hostMine: boolean, depts: string[] = DEPTS, team?: (dept: string) => number): Plan {
+/** projects：本機版改成顯示團隊手上的專案數（不顯示承辦人案子）。waiting：這個科室有幾件事在等局長決定（交流區沒回的卡片、科長請求合併），0 件就不顯示 */
+export function buildPlan(host: Member, hostMine: boolean, depts: string[] = DEPTS, team?: (dept: string) => number, waiting?: (dept: string) => number, projects?: (dept: string) => number): Plan {
   const items = activeItems(host)
   let rooms: DeptRoom[]
   if (hostMine) {
@@ -29,7 +30,7 @@ export function buildPlan(host: Member, hostMine: boolean, depts: string[] = DEP
     const [desc, short] =
       F.t === 'lobby' ? ['服務大廳・交流區・咖啡廳', '大廳']
       : F.t === 'boss' ? ['局長室・會議室・檔案室', '局長']
-      : F.t === 'dept' ? [F.r.name + '・' + (team?.(F.r.name) ? team(F.r.name) + ' 位團隊・' : '') + F.r.items.length + ' 件案子', F.r.name]
+      : F.t === 'dept' ? [F.r.name + '・' + (team?.(F.r.name) ? team(F.r.name) + ' 位團隊・' : '') + (projects ? projects(F.r.name) + ' 個專案進行中' : F.r.items.length + ' 件案子') + (waiting?.(F.r.name) ? '・' + waiting(F.r.name) + ' 件事情待你決策' : ''), F.r.name]
       : ['空中花園・秘密花園・健身房', '花園']
     plan.desc[f] = desc
     plan.short[f] = short

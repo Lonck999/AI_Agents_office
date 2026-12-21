@@ -48,7 +48,7 @@ export function buildLabels(b: Build, room: string, vf: number, act: LabelAction
       act: () => { if (s.act) { s.act(); return } act.go(s.go!); if (s.tea) act.openLounge() },
       aria: s.aria || (s.floor ? '前往 ' + s.text + '：' + s.sub : '前往' + s.text), text: s.text, sub: s.sub || '',
       color: s.color != null ? hex(s.color) : null,
-      count: s.n != null ? (s.team ? '團隊 ' + s.team + ' 位・' : '') + s.n + ' 件案子' + (s.extra ? '（另 ' + s.extra + ' 件）' : '') : null,
+      count: s.n != null ? (s.team ? '團隊 ' + s.team + ' 位・' : '') + (s.proj != null ? s.proj + ' 個專案進行中' : s.n + ' 件案子' + (s.extra ? '（另 ' + s.extra + ' 件）' : '')) : null,
       wait: s.floor ? null : waitVM(s.oldest || 0, '最久 '),
     }, s.o, .2)
   })

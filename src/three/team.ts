@@ -29,7 +29,7 @@ export const LOBBY_SPOT = Object.fromEntries(ROW.map((r, i) => { const x = -2.3 
 const TABLE_BACK: Pt = [-1.1, -6.2]
 const lobbyPath = (r: FlowRole): Pt[] => [ELEV, [13, -1.3], [-1.2, -1.3], ...(LOBBY_SPOT[r][0] > -.6 ? [TABLE_BACK] : []), LOBBY_SPOT[r]]
 /** 1F 佈告欄旁的分類角色（企鵝） */
-export const SORTER: Pt = [-2.5, -9.4]
+export const SORTER: Pt = [-2.9, -3.7] // 站在佈告欄左邊（畫面上），右邊會被佈告欄的招牌擋住
 
 /** 起身時椅子往後拉多遠；人站在椅子前面（原本的座位）再走 */
 export const CHAIR_BACK = .6

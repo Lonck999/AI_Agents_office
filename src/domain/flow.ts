@@ -11,6 +11,10 @@ export const TEAM_ROLES: readonly FlowRole[] = ['pm', 'sa', 'design', 'db', 'be'
 /** 科長＋團隊；沒團隊回 0（不顯示「1 位團隊」，那 1 位只是科長） */
 export const teamSize = (dept: string) => (hasTeam(dept) ? 1 + TEAM_ROLES.length : 0)
 
+/** 這個科室團隊手上還沒結案的專案（佈告欄關掉的不算） */
+export const activeProjects = (flows: Flow[], projects: { id: string; status: string }[], dept: string) =>
+  flows.filter(f => f.dept === dept && projects.find(p => p.id === f.id)?.status !== 'closed').length
+
 /** 交流區最上面的卡片：還沒回的在前面（舊的先） */
 export function openCards(flows: Flow[]): FlowCard[] {
   return flows.flatMap(f => f.cards.filter(c => c.status === 'open')).sort((a, b) => a.at.localeCompare(b.at))
