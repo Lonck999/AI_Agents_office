@@ -51,3 +51,13 @@ describe('科長', () => {
     expect(chiefCounts(list, '工作')).toEqual({ request: 1, issues: 1, open: 2 })
   })
 })
+
+describe('skipGenerated', () => {
+  it('拿掉 lock 檔和打包結果，其他照留', async () => {
+    const { skipGenerated } = await import('./chief')
+    const d = ['diff --git a/web/src/App.vue b/web/src/App.vue\n+a\n', 'diff --git a/server/package-lock.json b/server/package-lock.json\n+x\n', 'diff --git a/web/dist/app.js b/web/dist/app.js\n+y\n', 'diff --git a/README.md b/README.md\n+b\n'].join('')
+    const r = skipGenerated(d)
+    expect(r.skipped).toEqual(['server/package-lock.json', 'web/dist/app.js'])
+    expect(r.diff).toContain('App.vue'); expect(r.diff).toContain('README.md'); expect(r.diff).not.toContain('package-lock')
+  })
+})

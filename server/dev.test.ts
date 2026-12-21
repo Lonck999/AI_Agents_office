@@ -49,7 +49,7 @@ describe('第 2 階段的小工具', () => {
 })
 
 /** 假的 AI、假的跑測試、真的本機 git */
-function office(opts: { reject?: boolean; /** 只有一個純後端的小功能 */ one?: boolean; /** 只有一個有畫面的小功能 */ ui?: boolean } = {}) {
+function office(opts: { reject?: boolean; /** 只有一個純後端的小功能 */ one?: boolean; /** 只有一個有畫面的小功能 */ ui?: boolean; /** 修改時先回問一次；answer 是被問的人的回答（沒有＝要問局長） */ ask?: { answer?: string } } = {}) {
   const d = mkdtempSync(join(tmpdir(), 'office-dev-'))
   const remote = join(d, 'remote.git'), seed = join(d, 'seed')
   execFileSync('git', ['init', '-q', '--bare', '-b', 'main', remote])
@@ -71,6 +71,7 @@ function office(opts: { reject?: boolean; /** 只有一個純後端的小功能 
     await sleep(who === 'db' ? 30 : 5)
     if (who === 'spec') { mkdirSync(join(dir, 'docs'), { recursive: true }); writeFileSync(join(dir, 'docs/spec.md'), '# spec') }
     else if (prompt.includes('科」的測試員')) { running--; return { ok: true, text: '看完了\n{"start": [{"dir": "server", "script": "dev", "port": 3000}, {"dir": "web", "script": "dev", "port": 5173}], "url": "http://localhost:5173/", "steps": [{"do": "按「新增」", "expect": "看到剛記的那筆"}]}', turns: 1 } }
+    else if (opts.ask && prompt.includes('照下面的意見修改') && !prompt.includes('你回去問了')) { running--; return { ok: true, text: '意見前後矛盾\n{"ask": "按鈕要不要停用？"}', turns: 1 } }
     else if (prompt.includes('請只讀程式碼驗收')) { running--; reviews++; return { ok: true, text: reviews === 1 || opts.reject ? '{"ok": false, "summary": "少了空清單提示"}' : '{"ok": true, "summary": ""}', turns: 1 } } // 第一次驗收退回
     else {
       const sub = ROLE_DIR[who as 'db'] || 'x'
@@ -85,7 +86,7 @@ function office(opts: { reject?: boolean; /** 只有一個純後端的小功能 
     get: () => structuredClone(flow), save: f => { flow = structuredClone(f) }, project: () => proj, config: () => ({}),
     beat: (f, b) => { f.beats.push({ id: rid(), at: '', dept: '工作', ...b } as Beat) },
     cards: (f, from, texts, kind = 'question', extra = {}) => { for (const text of texts) f.cards.push({ id: rid(), flowId: f.id, dept: '工作', from, kind, text, status: 'open', at: '', round: 'r', ...extra } as FlowCard) },
-    askJSON: async <T,>(p: string) => (p.includes('要交給誰修') ? { role: 'be' } : opts.ui ? { hasUI: true, slices: [{ title: '記一筆', accept: ['看得到剛記的'], tasks: [{ role: 'be', title: 'API' }, { role: 'fe', title: '畫面' }] }] } : { hasUI: !opts.one, slices: opts.one ? [{ title: 'API', accept: ['會動'], tasks: [{ role: 'be', title: 'API' }] }] : [
+    askJSON: async <T,>(p: string) => (p.includes('回來問你') ? (opts.ask?.answer ? { answer: opts.ask.answer, unsure: false } : { unsure: true, why: '要局長決定按鈕行為' }) : p.includes('要交給誰修') ? { role: 'be' } : opts.ui ? { hasUI: true, slices: [{ title: '記一筆', accept: ['看得到剛記的'], tasks: [{ role: 'be', title: 'API' }, { role: 'fe', title: '畫面' }] }] } : { hasUI: !opts.one, slices: opts.one ? [{ title: 'API', accept: ['會動'], tasks: [{ role: 'be', title: 'API' }] }] : [
       { title: '記一筆', delivers: '可以記帳', demo: '首頁按新增', accept: ['看得到剛記的'], blockedBy: [], tasks: [{ role: 'db', title: '資料表' }, { role: 'be', title: 'API' }, { role: 'fe', title: '畫面' }] },
       { title: '月報', delivers: '看總額', demo: '打開月報', accept: ['總額正確'], blockedBy: [1], tasks: [{ role: 'be', title: '月報 API' }, { role: 'fe', title: '月報畫面' }] },
       { title: '匯出', delivers: '下載 CSV', demo: 'GET /export', accept: ['拿到 CSV'], blockedBy: [2], tasks: [{ role: 'be', title: '匯出 API' }] },
@@ -103,6 +104,33 @@ function office(opts: { reject?: boolean; /** 只有一個純後端的小功能 
   })
   return { dev, ws, remote, prompts, full, verified, flow: () => flow, count: () => ({ reviews, maxRunning, opened, pushed }), fail: () => { broken = true } }
 }
+
+describe('不清楚就回去問給任務的人', () => {
+  const report = (sha: string, url: string) => ({ id: 'o/r#1', url, sha, verdict: { ok: false, summary: '有問題', issues: [{ path: 'server/a.js', line: 3, body: '按鈕停用的寫法跟設計稿矛盾' }] } }) as ChiefReport
+  const setup = async (ask: { answer?: string }) => {
+    const o = office({ one: true, ask })
+    const git = (...a: string[]) => execFileSync('git', a, { encoding: 'utf8' }).trim()
+    await o.dev.start('p1'); await o.dev.approveSlices('p1'); await o.dev.push('p1')
+    o.dev.receiveReview('p1', report(git('-C', o.remote, 'rev-parse', 'feat/office-1'), o.flow().dev!.pr!))
+    await o.dev.fixReview('p1')
+    return o
+  }
+  it('科長的意見不清楚：先問科長，照科長的回答重做，不會跑去問局長', async () => {
+    const { flow, full } = await setup({ answer: '照規格，空白時按鈕不停用' })
+    const ask = full.find(x => x.includes('回來問你'))
+    expect(full.some(x => x.includes('你回去問了科長：按鈕要不要停用？') && x.includes('科長的回答：照規格，空白時按鈕不停用'))).toBe(true)
+    expect(ask).toBeUndefined() // askJSON 不經過 coder
+    expect(flow().cards.some(c => c.text.includes('不清楚'))).toBe(false)
+    expect(flow().stage).toBe('pr-ask')
+  })
+  it('被問的人也要局長決定：才到交流區問局長，局長回覆後接著修', async () => {
+    const { flow } = await setup({})
+    const card = flow().cards.find(c => c.text.includes('不清楚'))!
+    expect(card).toMatchObject({ action: 'continue', status: 'open' })
+    expect(card.text).toContain('按鈕要不要停用？'); expect(card.text).toContain('要局長決定按鈕行為')
+    expect(flow().dev!.tasks.find(t => t.id === card.taskId)).toMatchObject({ status: 'failed', asks: 1 })
+  })
+})
 
 describe('第 2 階段整段（假的 AI、本機 git）', () => {
   it('科長退件：照檔案分給對應的人修、重新測過、問過局長才 push；退太多次就先問', async () => {
