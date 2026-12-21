@@ -77,10 +77,11 @@ watch(() => msgs.value.length, async () => { await nextTick(); toBottom() })
 
 <template>
   <h3 id="sheetTitle">交流區</h3>
-  <p class="ro">這裡的留言和互動，開發局裡每個人都看得到。</p>
+  <p v-if="others.length" class="ro">這裡的留言和互動，開發局裡每個人都看得到。</p>
   <FlowCards v-if="isLocal" />
-  <ul ref="list" class="chat">
-    <li v-if="!msgs.length" class="ro">還沒有人留言。先打聲招呼吧。</li>
+  <!-- 只有自己一個人時沒有人會讀留言，留言框和空白提示先藏起來；有其他成員才出現 -->
+  <ul v-if="msgs.length || others.length" ref="list" class="chat">
+    <li v-if="!msgs.length && others.length" class="ro">還沒有人留言。先打聲招呼吧。</li>
     <template v-for="x in msgs" :key="x.id">
       <li v-if="x.type" class="msg ev">
         <div class="who">{{ store.speaker(x) }} ・ {{ fmt(x.at) }}</div>
@@ -94,24 +95,22 @@ watch(() => msgs.value.length, async () => { await nextTick(); toBottom() })
   </ul>
 
   <p v-if="!myKey" class="ro">登入 claude.ai 後才能留言。</p>
-  <template v-else>
-    <template v-if="others.length">
-      <h4>快速互動</h4>
-      <div class="crow">
-        <label for="qSel">對象</label>
-        <select id="qSel" v-model="qto" aria-label="跟誰互動">
-          <option v-for="m in others" :key="m.key" :value="m.key">{{ store.memberName(m) }}</option>
-        </select>
-      </div>
-      <div class="qbtns">
-        <button v-for="[type, label] in QUICK" :key="type" class="qbtn" type="button" @click="quick(type)">{{ label }}</button>
-      </div>
-      <div v-show="showGifts" class="qbtns">
-        <button v-for="(gf, k) in GIFTS" :key="k" class="qbtn small" type="button" @click="store.sendEvent('gift', qto, String(k))">{{ gf.n }}</button>
-      </div>
-      <p class="ro">{{ left }}</p>
-      <h4>留言</h4>
-    </template>
+  <template v-else-if="others.length">
+    <h4>快速互動</h4>
+    <div class="crow">
+      <label for="qSel">對象</label>
+      <select id="qSel" v-model="qto" aria-label="跟誰互動">
+        <option v-for="m in others" :key="m.key" :value="m.key">{{ store.memberName(m) }}</option>
+      </select>
+    </div>
+    <div class="qbtns">
+      <button v-for="[type, label] in QUICK" :key="type" class="qbtn" type="button" @click="quick(type)">{{ label }}</button>
+    </div>
+    <div v-show="showGifts" class="qbtns">
+      <button v-for="(gf, k) in GIFTS" :key="k" class="qbtn small" type="button" @click="store.sendEvent('gift', qto, String(k))">{{ gf.n }}</button>
+    </div>
+    <p class="ro">{{ left }}</p>
+    <h4>留言</h4>
 
     <form class="composer" @submit.prevent="send">
       <div class="crow">
@@ -133,7 +132,7 @@ watch(() => msgs.value.length, async () => { await nextTick(); toBottom() })
       </div>
     </form>
 
-    <details v-if="others.length" class="mute">
+    <details class="mute">
       <summary>不想看到某人的留言</summary>
       <label v-for="m in others" :key="m.key">
         <input type="checkbox" :checked="store.muted.includes(m.key)"
