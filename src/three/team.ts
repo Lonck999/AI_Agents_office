@@ -19,7 +19,7 @@ export const SEAT = Object.fromEntries((Object.keys(SEAT_SLOT) as FlowRole[]).ma
 const AISLE = TEAM_POD[1] + POD_D / 2 + 1.1 // 隔間門外的走道
 export const ELEV: Pt = [15, -5.6] // 每層的電梯口
 /** 1F：電梯口 → 交流區佈告欄前（PM、SA 站的位置錯開） */
-export const LOBBY_SPOT: Record<FlowRole, Pt> = { pm: [-2.2, -5.0], sa: [-2.2, -7.3], design: [-.9, -4.4], db: [-.9, -6.2], be: [-.9, -8.0], fe: [-.9, -9.8], qa: [-2.2, -9.6] }
+export const LOBBY_SPOT: Record<FlowRole, Pt> = { pm: [-2.2, -5.0], sa: [-2.2, -7.3], design: [-.9, -4.4], db: [-.9, -6.2], be: [-.9, -8.0], fe: [-.9, -9.8], qa: [.6, -7.6] }
 const lobbyPath = (r: FlowRole): Pt[] => [ELEV, [13, -1.3], [-1.2, -1.3], LOBBY_SPOT[r]]
 /** 1F 佈告欄旁的分類角色（企鵝） */
 export const SORTER: Pt = [-2.5, -9.4]
