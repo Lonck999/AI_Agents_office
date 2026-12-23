@@ -2,7 +2,7 @@ import { acceptHMRUpdate, defineStore } from 'pinia'
 import { computed, ref, shallowRef } from 'vue'
 import type { CollectionRef, Db, DocRef, Sample, User } from '../runtime/types'
 import type { ChiefReport, DoorState, Flow, Item, LockDoc, Member, Project, Msg, ReqDoc, ReqItem } from '../domain/types'
-import { runtimeMode } from '../runtime'
+import { getRuntime, runtimeMode } from '../runtime'
 import { EV, GIFTS, HANDS, HOUR, BASE_DEPTS, OTHER_DEPT, activeItems, coinsOf, dayKey, deptList as deptListOf, deptNameError, deptOf, projectCoins, projectError, repoNameError, urgencyGrade, gradeOf, newId, openReqItems, strHash } from '../domain/rules'
 import { ui } from '../bridge'
 
@@ -298,7 +298,7 @@ export const useOfficeStore = defineStore('office', () => {
 
   // ---------- 連線：訂閱 db 快照 ----------
   async function connect() {
-    const rt = window.claude
+    const rt = getRuntime()
     const dbx = rt ? await rt.use('db') : null
     const user: User | null = rt ? await rt.use('user') : null
     sampleFn = rt ? await rt.use('sample') : null
@@ -317,7 +317,7 @@ export const useOfficeStore = defineStore('office', () => {
       floorsRef.onSnapshot(d => { const v = d.exists ? d.data() : null; customDepts.value = strs(v?.depts); hiddenDepts.value = strs(v?.hidden) }, () => {})
       secretRef.onSnapshot(d => { secretDoc.value = d.exists ? { ...(d.data() || {}) } : {}; secretItems.value = secretDoc.value.items || [] }, () => {})
       lockRef.onSnapshot(d => { lockDoc.value = d.exists ? d.data() : null; lockLoaded.value = true }, () => {})
-      if (runtimeMode.value === 'local') {
+      if (runtimeMode.value === 'local' || runtimeMode.value === 'snapshot') {
         chiefRef = priv.doc('chief')
         chiefRef.onSnapshot(d => { const v = d.exists ? d.data()?.repos : null; chiefRepos.value = v && typeof v === 'object' ? v : {} }, () => {})
         priv.doc('chiefReports').onSnapshot(d => {

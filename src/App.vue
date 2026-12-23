@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch } from 'vue'
 import { mountOffice, type OfficeApi } from './three'
-import { ensureRuntime } from './runtime'
+import { ensureRuntime, runtimeMode } from './runtime'
 import { view } from './bridge'
 import { OfficeKey } from './composables/useOffice'
 import { useOfficeStore } from './stores/office'
@@ -18,6 +18,7 @@ import { gate, isLocal, loadSetup, needsLogin } from './composables/useLocal'
 import { watchChiefRequests } from './composables/useChiefNotify'
 
 const store = useOfficeStore()
+const snapAt = window.__OFFICE_SNAPSHOT__ ? new Date(window.__OFFICE_SNAPSHOT__.at).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : ''
 const stage = ref<HTMLElement | null>(null)
 const office = shallowRef<OfficeApi | null>(null)
 // 引擎 onMounted 才啟動，先 provide 一個轉接的 Proxy，子元件拿到的永遠是最新的引擎
@@ -63,6 +64,7 @@ onMounted(async () => {
   <template v-if="office && view">
     <LabelLayer :compact="view.compact" />
     <TopBar :view="view" />
+    <div v-if="runtimeMode === 'snapshot'" class="snap-badge">快照・{{ snapAt }}・不會即時更新</div>
     <EmptyState v-if="store.status === 'offline'" title="看不到開發局" text="請登入 claude.ai 後再打開這個頁面。" />
     <DockBar :view="view" />
     <SheetHost />
@@ -70,3 +72,7 @@ onMounted(async () => {
   <ToastMsg />
   <LoginGate v-if="office && needsLogin && !gate.hidden" />
 </template>
+
+<style>
+.snap-badge { position: fixed; left: 50%; top: 64px; transform: translateX(-50%); z-index: 20; padding: 4px 12px; border-radius: 999px; background: rgba(40, 38, 35, .82); color: #fff; font-size: 13px; pointer-events: none }
+</style>

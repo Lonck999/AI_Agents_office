@@ -26,3 +26,4 @@ dist-ssr
 # 本機資料和設定（含 API key），不要進 git
 data/
 .env
+dist-snapshot

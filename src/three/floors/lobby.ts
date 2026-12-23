@@ -6,7 +6,7 @@ import { sorterAlert } from '../../domain/flow'
 import { SORTER } from '../team'
 import type { Build } from '../build'
 import { C, CLEAR, ball, cyl, emi, mat, put, rbox, setSeed } from '../kit'
-import { isLocal, openSetup, setup } from '../../composables/useLocal'
+import { hasOffice, isLocal, openSetup, setup } from '../../composables/useLocal'
 import { makeBunny, makeGift, memberHat, plant, roundTable, rug, seat, shelf, sofa, tree, lamp } from '../models'
 
 export function floorLobby(b: Build, g: THREE.Group) {
@@ -95,7 +95,7 @@ function teaRoom(b: Build, g: THREE.Group) {
     put(g, ball(.05, mat(0xd9443a, .4)), bbx + .1, 2.95 - r * .68, bbz - 1.1 + c * 1.1)
   })
   b.signAt(g, bbx + .3, 3.5, bbz, { f: 1, act: () => { nav.go('tea'); nav.openBoard() }, text: '佈告欄', sub: '專案・進度・報告', cls: 'wall' })
-  if (isLocal.value) { // 分類（企鵝）：站在佈告欄旁，有新專案要分類時頭上冒 ❗
+  if (hasOffice.value) { // 分類（企鵝）：站在佈告欄旁，有新專案要分類時頭上冒 ❗
     const pg = makeBunny('chat', 0, { animal: 'penguin' }); pg.position.set(SORTER[0], 0, SORTER[1]); pg.rotation.y = Math.PI / 2; g.add(pg)
     const act = () => nav.openSort()
     b.deco(pg, 'bob', 1, .5, act)

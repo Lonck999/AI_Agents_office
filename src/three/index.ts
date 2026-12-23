@@ -17,7 +17,7 @@ import { LabelPlacer, buildLabels, type Placed } from './labels'
 import { buildPlan } from './plan'
 import { activeProjects, openCards, teamSize } from '../domain/flow'
 import { chiefCounts } from '../domain/chief'
-import { isLocal } from '../composables/useLocal'
+import { hasOffice } from '../composables/useLocal'
 import { Rig } from './rig'
 import { bindInput } from './input'
 
@@ -78,7 +78,7 @@ export function mountOffice({ stage, store: S }: { stage: HTMLElement; store: St
     const prevDoor = b?.door?.pivot.rotation.y // 門的角度接著上一次的，才看得到它慢慢開關
     clearWorld()
     setSeed(7)
-    const host = S.hostM, mineLocal = isLocal.value && host.key === S.myKey
+    const host = S.hostM, mineLocal = hasOffice.value && host.key === S.myKey
     const open = openCards(S.flows)
     const waitingFor = (dept: string) => open.filter(c => c.dept === dept).length + chiefCounts(S.chiefReports, dept).request
     const plan = buildPlan(host, host.key === S.myKey, S.deptList, mineLocal ? teamSize : undefined, mineLocal ? waitingFor : undefined, mineLocal ? (d: string) => activeProjects(S.flows, S.projects, d) : undefined)
