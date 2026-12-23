@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Config, KeyProvider, Provider } from './config.ts'
-import { run, version } from './run.ts'
+import { claudeJSONDone, run, version } from './run.ts'
 
 export const PROVIDERS: { id: Provider; name: string; kind: 'cli' | 'key'; hint: string }[] = [
   { id: 'claude-code', name: 'Claude（Claude Code 訂閱）', kind: 'cli', hint: '安裝 Claude Code 後在終端機跑 claude，照指示登入你的 Claude 帳號' },
@@ -44,8 +44,12 @@ export async function sample(cfg: Config, prompt: string, chosen: Provider | und
   // 提示一律從 stdin 傳：PR 的 diff 可能很長，放在參數裡會超過系統上限
   try {
     if (provider === 'claude-code') {
-      const r = await run('claude', ['-p', '--output-format', 'text', '--tools', '', '--no-session-persistence'], { timeout, cwd: quiet, input: prompt })
-      return r.ok ? r.out.trim() : fail('Claude Code 沒有回應：' + (r.err || r.out).trim().slice(0, 300))
+      // 用 json 輸出：收到完整結果就結束，不用等行程自己關（見 run.ts 的 doneWhen）
+      const r = await run('claude', ['-p', '--output-format', 'json', '--tools', '', '--no-session-persistence'], { timeout, cwd: quiet, input: prompt, doneWhen: claudeJSONDone })
+      if (!r.ok) fail('Claude Code 沒有回應：' + (r.err || r.out).trim().slice(0, 300))
+      let j: { result?: string; is_error?: boolean } = {}
+      try { j = JSON.parse(r.out) } catch { fail('Claude Code 沒有回應：' + r.out.trim().slice(0, 300)) }
+      return j.is_error ? fail('Claude Code 出錯了：' + (j.result || '').slice(0, 300)) : (j.result || '').trim()
     }
     if (provider === 'codex') {
       const out = join(quiet, 'last.txt')
