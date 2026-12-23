@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { claudeJSONDone, run } from './run.ts'
+import { claudeJSONDone, claudeStreamDone, lastStreamResult, run } from './run.ts'
 
 describe('run 的 doneWhen', () => {
   it('印完完整結果但行程不結束時，收下結果並關掉行程，不等到逾時', async () => {
@@ -22,5 +22,18 @@ describe('claudeJSONDone', () => {
     expect(claudeJSONDone('{"type":"result","res')).toBe(false)
     expect(claudeJSONDone('{"type":"assistant"}')).toBe(false)
     expect(claudeJSONDone('')).toBe(false)
+  })
+})
+
+describe('stream-json 的結果判斷', () => {
+  const stream = '{"type":"system"}\n{"type":"assistant"}\n{"type":"result","result":"做完了","num_turns":3}\n'
+  it('最後一行是 result 而且整行收完才算完成', () => {
+    expect(claudeStreamDone(stream)).toBe(true)
+    expect(claudeStreamDone(stream.slice(0, -1))).toBe(false)
+    expect(claudeStreamDone('{"type":"system"}\n{"type":"assistant"}\n')).toBe(false)
+  })
+  it('取出最後的 result', () => {
+    expect(lastStreamResult(stream)).toMatchObject({ result: '做完了', num_turns: 3 })
+    expect(lastStreamResult('不是 JSON')).toBeNull()
   })
 })

@@ -4,9 +4,10 @@
 //      只能寫工作資料夾、網路只通 npm registry、讀不到帳號憑證和這個 app 的 data/（API key 在那）
 //   commit、merge、push、開 PR 都由後端自己做，AI 碰不到
 import { homedir, tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import type { Config } from './config.ts'
-import { claudeJSONDone, run } from './run.ts'
+import { appendFileSync, mkdirSync } from 'node:fs'
+import { claudeStreamDone, lastStreamResult, run } from './run.ts'
 
 export const LIMITS = { minutes: 15, turns: 50 }
 
@@ -47,7 +48,7 @@ export function claudeArgs(dataDir: string, turns = LIMITS.turns) {
     '--allowedTools', 'Read', 'Edit', 'Write', 'Glob', 'Grep', ...BASH_ALLOW,
     '--disallowedTools', 'WebFetch', 'WebSearch', 'Bash(git push:*)', 'Bash(git commit:*)', 'Bash(git merge:*)', 'Bash(curl:*)', 'Bash(rm:*)',
     '--permission-mode', 'dontAsk', '--permission-prompts', 'none',
-    '--max-turns', String(turns), '--output-format', 'json',
+    '--max-turns', String(turns), '--output-format', 'stream-json', '--verbose',
   ]
 }
 
@@ -61,11 +62,26 @@ export interface CodeResult {
 /** 在 dir（某個角色的 worktree）裡讓 AI 做一件事 */
 export async function code(cfg: Config, dataDir: string, dir: string, prompt: string, lim = LIMITS): Promise<CodeResult> {
   if (cfg.ai?.provider !== 'claude-code') return { ok: false, text: '', turns: 0, error: '寫程式目前只支援 Claude Code（訂閱）。到 1F 服務大廳把 AI 換成 Claude Code。' }
+  // 每次執行的過程都寫進 data/logs/ai/：卡住或逾時的時候，才看得到 AI 做到哪一步、哪個指令跑最久
+  const logDir = join(dataDir, 'logs', 'ai'), log = join(logDir, `${new Date().toISOString().replace(/[:.]/g, '-')}-${basename(dir)}.log`)
+  const t0 = Date.now()
+  let pending = ''
+  try { mkdirSync(logDir, { recursive: true }) } catch { /* 寫不了紀錄不影響工作 */ }
+  const note = (s: string) => { try { appendFileSync(log, s) } catch { /* 同上 */ } }
   // npm 的快取放暫存資料夾（沙盒裡寫不進 ~/.npm）
-  const r = await run('claude', claudeArgs(dataDir, lim.turns), { timeout: lim.minutes * 60e3, cwd: dir, input: prompt, doneWhen: claudeJSONDone, env: { npm_config_cache: join(tmpdir(), 'office-npm-cache') } })
+  const r = await run('claude', claudeArgs(dataDir, lim.turns), {
+    timeout: lim.minutes * 60e3, cwd: dir, input: prompt, doneWhen: claudeStreamDone,
+    onData: d => { // 一行一個事件，前面加上第幾秒，分段收到的半行先留著
+      pending += d
+      const lines = pending.split('\n'); pending = lines.pop() || ''
+      for (const l of lines) if (l) note(`${((Date.now() - t0) / 1000).toFixed(0)}s\t${l}\n`)
+    },
+    env: { npm_config_cache: join(tmpdir(), 'office-npm-cache') },
+  })
+  note(`${pending}${pending ? '\n' : ''}${((Date.now() - t0) / 1000).toFixed(0)}s\t結束：${r.killed ? '逾時被砍' : r.ok ? '完成' : '出錯'}\n`)
   if (r.killed) return { ok: false, text: '', turns: 0, limit: 'time' }
-  let j: { result?: string; subtype?: string; num_turns?: number; is_error?: boolean } = {}
-  try { j = JSON.parse(r.out) } catch { return { ok: false, text: '', turns: 0, error: 'Claude Code 沒有回應：' + (r.err || r.out).trim().slice(0, 300) } }
+  const j = lastStreamResult(r.out) as { result?: string; subtype?: string; num_turns?: number; is_error?: boolean } | null
+  if (!j) return { ok: false, text: '', turns: 0, error: 'Claude Code 沒有回應：' + (r.err || r.out).trim().slice(-300) }
   if (j.subtype === 'error_max_turns') return { ok: false, text: j.result || '', turns: j.num_turns || lim.turns, limit: 'turns' }
   return { ok: !j.is_error, text: (j.result || '').trim(), turns: j.num_turns || 0, error: j.is_error ? (j.result || '出錯了').slice(0, 300) : undefined }
 }
