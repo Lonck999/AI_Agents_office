@@ -6,7 +6,7 @@
 import { homedir, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import type { Config } from './config.ts'
-import { run } from './run.ts'
+import { claudeJSONDone, run } from './run.ts'
 
 export const LIMITS = { minutes: 15, turns: 50 }
 
@@ -62,7 +62,7 @@ export interface CodeResult {
 export async function code(cfg: Config, dataDir: string, dir: string, prompt: string, lim = LIMITS): Promise<CodeResult> {
   if (cfg.ai?.provider !== 'claude-code') return { ok: false, text: '', turns: 0, error: '寫程式目前只支援 Claude Code（訂閱）。到 1F 服務大廳把 AI 換成 Claude Code。' }
   // npm 的快取放暫存資料夾（沙盒裡寫不進 ~/.npm）
-  const r = await run('claude', claudeArgs(dataDir, lim.turns), { timeout: lim.minutes * 60e3, cwd: dir, input: prompt, env: { npm_config_cache: join(tmpdir(), 'office-npm-cache') } })
+  const r = await run('claude', claudeArgs(dataDir, lim.turns), { timeout: lim.minutes * 60e3, cwd: dir, input: prompt, doneWhen: claudeJSONDone, env: { npm_config_cache: join(tmpdir(), 'office-npm-cache') } })
   if (r.killed) return { ok: false, text: '', turns: 0, limit: 'time' }
   let j: { result?: string; subtype?: string; num_turns?: number; is_error?: boolean } = {}
   try { j = JSON.parse(r.out) } catch { return { ok: false, text: '', turns: 0, error: 'Claude Code 沒有回應：' + (r.err || r.out).trim().slice(0, 300) } }
