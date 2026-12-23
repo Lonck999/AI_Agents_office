@@ -2,6 +2,7 @@
 // 每次資料變動都會 new 一個新的 Build，舊的整個丟掉，不需要手動清狀態。
 import * as THREE from 'three'
 import type { Actor } from './actors'
+import type { CoupCast } from './coup'
 import type { Item, Member } from '../domain/types'
 import type { useOfficeStore } from '../stores/office'
 import { BD, BW, C, CLEAR, FH, FROST, GLASS, emi, mat, put, rbox, setSeed } from './kit'
@@ -26,6 +27,8 @@ export interface Nav {
   openRole(dept: string, role: string): void
   openTasks(dept: string): void
   lockNow(): void
+  openCoup(): void
+  toast(msg: string): void
 }
 
 export interface Zone { id: string; c: THREE.Vector3; w: number; d: number; f: number; label: string; color?: number }
@@ -71,6 +74,8 @@ export class Build {
   talks: TalkTag[] = []
   /** 局長室的門：pivot 是門軸，target 是要轉到的角度（引擎每幀慢慢轉過去） */
   door: { pivot: THREE.Object3D; target: number } | null = null
+  /** 2F 副局長小劇場的演員（coup.ts） */
+  coup: CoupCast | null = null
 
   readonly S: Store
   readonly nav: Nav
