@@ -5,14 +5,15 @@ import { basename, join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { Flow, FlowsDoc, Project } from '../src/domain/types.ts'
 import { ROLE_DIR } from './dev.ts'
-import { createFlows } from './flow.ts'
+import { createFlows, deputyAllows } from './flow.ts'
+import { itemsOf, type Actions } from './telegram.ts'
 import { createWorkspace } from './workspace.ts'
 
 const git = (...a: string[]) => execFileSync('git', a, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
 const ID = ['-c', 'user.name=t', '-c', 'user.email=t@t']
 
 /** 第一版已經開 PR 的專案；AI、測試、GitHub 是假的，git 是真的 */
-async function shipped() {
+async function shipped(deputy = false, prFails = 0) {
   const d = mkdtempSync(join(tmpdir(), 'office-flow-')), remote = join(d, 'remote.git'), seed = join(d, 'seed')
   git('init', '-q', '--bare', '-b', 'main', remote); git('clone', '-q', remote, seed)
   writeFileSync(join(seed, 'README.md'), 'hi'); git('-C', seed, 'add', '-A'); git('-C', seed, ...ID, 'commit', '-qm', 'init'); git('-C', seed, 'push', '-q', 'origin', 'main')
@@ -24,10 +25,11 @@ async function shipped() {
   const asks: string[] = [], code: string[] = [], prs: { branch: string; title: string; body: string }[] = [], pm: object[] = []
   let state = 'OPEN', n = 0
   const flows = createFlows({
+    deputy,
     getFlows: () => structuredClone(doc), setFlows: x => { doc = structuredClone(x) },
     getProjects: () => [{ id: 'p1', name: '記帳', repo: { full: 'o/r', url: '' } } as unknown as Project], setProjects: () => {}, depts: () => ['工作'], config: () => ({}), syncGithub: async () => {},
     dataDir: join(d, 'data'), ws, verify: async () => ({ ok: true, out: 'ok' }),
-    openPR: async (_f, branch, title, body) => { prs.push({ branch, title, body }); return `https://github.com/o/r/pull/${prs.length}` }, prState: async () => state,
+    openPR: async (_f, branch, title, body) => { if (prFails-- > 0) throw new Error('GitHub 掛了'); prs.push({ branch, title, body }); return `https://github.com/o/r/pull/${prs.length}` }, prState: async () => state,
     ask: async <T,>(p: string) => { asks.push(p); return (p.includes('的 PM。') ? pm.shift() : { hasUI: false, slices: [{ title: prs.length ? '修日期' : 'API', accept: ['會動'], tasks: [{ role: 'be', title: 'x' }] }] }) as T },
     coder: async (dir, prompt) => {
       code.push(prompt); const who = basename(dir), sub = who === 'spec' ? 'docs' : ROLE_DIR[who as 'be']
@@ -37,7 +39,9 @@ async function shipped() {
   })
   const flow = (): Flow => doc.list[0]
   const card = (action?: string) => flow().cards.filter(c => c.status === 'open' && c.action === action).at(-1)!
-  const ship = async () => { await flows.approve(card('slices').id); await flows.approve(card('push').id) }
+  const until = async (ok: () => boolean) => { for (let i = 0; i < 200 && !ok(); i++) await new Promise(r => setTimeout(r, 25)) }
+  // 開副局長時 push 不用局長同意，等它自己 push 完
+  const ship = async () => { await flows.approve(card('slices').id); if (deputy) await until(() => flow().stage === 'pr'); else await flows.approve(card('push').id) }
   await flows.approve('arch'); await ship()
   return { d, remote, ws, flows, flow, card, ship, asks, code, prs, pm, setState: (s: string) => { state = s } }
 }
@@ -89,4 +93,45 @@ describe('第一版做完之後', () => {
     expect(files).not.toContain('server/f1.txt')
     expect(o.code.at(-1)).not.toContain('修 bug 的規矩')
   }, 60000)
+})
+
+describe('副局長', () => {
+  it('push 並開 PR 不用局長同意：自動處理、記進摘要、Telegram 不通知', async () => {
+    const o = await shipped(true)
+    expect(o.flow().stage).toBe('pr')
+    expect(o.prs.length).toBe(1)
+    const push = o.flow().cards.find(c => c.action === 'push')!
+    expect(push).toMatchObject({ status: 'approved', by: 'deputy', deputy: true })
+    expect(o.flow().deputyLog?.at(-1)?.text).toContain('push 並開 PR')
+    expect(itemsOf([o.flow()], [], {} as Actions).some(x => x.key === `card:${push.id}`)).toBe(false)
+  }, 60000)
+  it('出錯自動重試一次；重試什麼都沒做就把錯誤交給局長', async () => {
+    const o = await shipped(true, 1)
+    await new Promise(r => setTimeout(r, 300))
+    const f = o.flow()
+    expect(f.deputyLog?.some(x => x.text.includes('出錯自動重試一次'))).toBe(true)
+    expect(f.retrying).toBeFalsy()
+    expect(f.error).toBeUndefined(); expect(f.stage).toBe('pr'); expect(o.prs.length).toBe(1) // 第二次 push 成功
+  }, 60000)
+  it('自動重試也失敗：錯誤交給局長，不會一直重試', async () => {
+    const o = await shipped(true, 2)
+    await new Promise(r => setTimeout(r, 300))
+    const f = o.flow()
+    expect(f.deputyLog?.filter(x => x.text.includes('出錯自動重試一次')).length).toBe(1)
+    expect(f).toMatchObject({ error: 'GitHub 掛了', stage: 'pr-ask' }); expect(f.retrying).toBeFalsy()
+    expect(itemsOf([f], [], {} as Actions).some(x => x.key === `err:${f.id}`)).toBe(true)
+  }, 60000)
+  it('同一件工作卡住最多代同意 2 次，第 3 次交給局長；不清楚要局長回答的不代', () => {
+    const base = { flowId: 'p1', dept: '工作', from: 'fe' as const, kind: 'approval' as const, text: '', at: '', round: 'r' }
+    const done = (id: string) => ({ ...base, id, action: 'continue' as const, auto: 'b:t1', status: 'approved' as const, by: 'deputy' as const })
+    const next = { ...base, id: 'n', action: 'continue' as const, auto: 'b:t1', status: 'open' as const }
+    expect(deputyAllows([], next)).toBe(true)
+    expect(deputyAllows([done('a')], next)).toBe(true)
+    expect(deputyAllows([done('a'), done('b')], next)).toBe(false)
+    expect(deputyAllows([done('a'), done('b')], { ...next, auto: 'b:t2' })).toBe(true) // 別件工作重新算
+    expect(deputyAllows([], { ...next, auto: undefined })).toBe(false) // 問局長怎麼做的卡片沒有 auto
+    expect(deputyAllows([], { ...next, action: 'slices', auto: 'x' })).toBe(false) // 方向性的決定不代
+    expect(deputyAllows([], { ...next, action: 'review', auto: 'b' })).toBe(true)
+    expect(deputyAllows([{ ...done('a'), action: 'review', auto: 'b' }], { ...next, action: 'review', auto: 'b' })).toBe(false)
+  })
 })

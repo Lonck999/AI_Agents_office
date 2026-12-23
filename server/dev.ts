@@ -23,7 +23,7 @@ export interface DevCtx {
   get(id: string): Flow | undefined
   save(f: Flow): void
   beat(f: Flow, b: Omit<Beat, 'id' | 'at' | 'dept'>, delayMs?: number): void
-  cards(f: Flow, from: FlowRole, texts: string[], kind?: FlowCard['kind'], extra?: Pick<FlowCard, 'action' | 'taskId'>): void
+  cards(f: Flow, from: FlowRole, texts: string[], kind?: FlowCard['kind'], extra?: Pick<FlowCard, 'action' | 'taskId' | 'auto'>): void
   project(f: Flow): Project | undefined
   config(): Config
   askJSON<T>(prompt: string): Promise<T>
@@ -573,7 +573,7 @@ ${scope(f)}${sliceOf(f) ? '只驗收這個小功能的畫面，後面才要做�
     g.dev!.review = { sha: r.sha, round, summary: v.summary, issues, pending: true }
     if (round > MAX_REVIEW) {
       c.beat(g, { actor: 'sa', kind: 'lounge' })
-      c.cards(g, 'sa', [`「${g.project}」的 PR 修了 ${MAX_REVIEW} 輪，科長還是有意見：\n${v.summary}\n\n要再修一輪嗎？`], 'approval', { action: 'review' })
+      c.cards(g, 'sa', [`「${g.project}」的 PR 修了 ${MAX_REVIEW} 輪，科長還是有意見：\n${v.summary}\n\n要再修一輪嗎？`], 'approval', { action: 'review', auto: g.dev!.branch })
     }
     c.save(g)
     return round <= MAX_REVIEW
@@ -672,7 +672,7 @@ ${report}
     patch(id, taskId, { status: 'failed', note: `${what}：${why}` })
     const g = c.get(id)!, t = task(id, taskId)!
     c.beat(g, { actor: t.role, kind: 'lounge' })
-    c.cards(g, t.role, [`${ROLE_NAME[t.role]}在「${t.title}」${what}時卡住了：${why}。要讓他繼續嗎？可以順便寫提示給他。`], 'approval', { action: 'continue', taskId })
+    c.cards(g, t.role, [`${ROLE_NAME[t.role]}在「${t.title}」${what}時卡住了：${why}。要讓他繼續嗎？可以順便寫提示給他。`], 'approval', { action: 'continue', taskId, auto: `${g.dev?.branch || ''}:${taskId}` })
     c.save(g)
   }
   /**
@@ -787,7 +787,7 @@ ${context(f)}
     if (c.get(id)?.stage !== 'dev') return // 已經收尾過
     const g = c.get(id)!
     c.beat(g, { actor: 'sa', kind: 'lounge' })
-    c.cards(g, 'sa', [g.dev!.review ? `「${g.project}」照科長的意見改好了（第 ${g.dev!.review.round} 輪），後端跑過全部測試：\n${g.dev!.review.summary}\n\n要 push 更新 PR，請科長再看一次嗎？` : `「${g.project}」寫完了：${(g.dev!.slices || g.dev!.tasks).map(x => `「${x.title}」`).join('、')}都做完，後端跑過全部測試，已經合到 ${g.dev!.branch}。要 push 到 GitHub 並開 PR 給科長審嗎？`], 'approval', { action: 'push' })
+    c.cards(g, 'sa', [g.dev!.review ? `「${g.project}」照科長的意見改好了（第 ${g.dev!.review.round} 輪），後端跑過全部測試：\n${g.dev!.review.summary}\n\n要 push 更新 PR，請科長再看一次嗎？` : `「${g.project}」寫完了：${(g.dev!.slices || g.dev!.tasks).map(x => `「${x.title}」`).join('、')}都做完，後端跑過全部測試，已經合到 ${g.dev!.branch}。要 push 到 GitHub 並開 PR 給科長審嗎？`], 'approval', { action: 'push', auto: 'push' })
     c.save({ ...g, stage: 'pr-ask' })
   }
   async function openPR(full: string, branch: string, title: string, body: string) {

@@ -192,6 +192,7 @@ const depts = () => deptList(floors().depts || [], floors().hidden || [])
 
 // ---------- 工作流程 ----------
 const flows = createFlows({
+  deputy: process.env.OFFICE_DEPUTY !== '0', // 副局長：例行卡片自動處理；OFFICE_DEPUTY=0 關掉
   dataDir: DATA, ws: createWorkspace(DATA),
   getFlows: () => store.get(PRIV, 'flows') as FlowsDoc | undefined,
   setFlows: doc => store.set(PRIV, 'flows', doc),

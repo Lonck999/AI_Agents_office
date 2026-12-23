@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import type { ChiefReport, Flow, FlowCard } from '../src/domain/types.ts'
-import { createApi, createTelegram, readSettings, type Api } from './telegram.ts'
+import { createApi, createTelegram, digestDue, digestOf, itemsOf, readSettings, type Api } from './telegram.ts'
 
 const flow = (x: Partial<Flow> = {}): Flow => ({ id: 'p1', project: '記帳', stage: 'dev', dept: '工作', sort: { msgs: [] }, pm: { qa: [] }, sa: { qa: [], feedback: [], rev: 0 }, cards: [], beats: [], updatedAt: '', ...x })
 const card = (id: string, x: Partial<FlowCard> = {}): FlowCard => ({ id, flowId: 'p1', dept: '工作', from: 'pm', kind: 'question', text: '問題 ' + id, status: 'open', at: '', round: 'r', ...x })
@@ -119,5 +119,25 @@ describe('連線', () => {
     expect(readSettings(f, '42')).toBeNull(); expect(readSettings(undefined, '42')).toBeNull()
     writeFileSync(f, 'X=1\n'); expect(readSettings(f, '42')).toBeNull()
     writeFileSync(f, 'TELEGRAM_BOT_TOKEN=1:a\n'); expect(readSettings(f, undefined)).toBeNull(); expect(readSettings(f, 'abc')).toBeNull(); expect(readSettings(f, '42')).toEqual({ token: '1:a', user: 42 })
+  })
+})
+
+describe('副局長摘要', () => {
+  const at = (h: number, m = 0) => { const d = new Date(2026, 11, 23, h, m); return d }
+  it('過了 21:30 才送，一天一次', () => {
+    expect(digestDue(at(21, 29), undefined)).toBe(false)
+    expect(digestDue(at(21, 30), undefined)).toBe(true)
+    expect(digestDue(at(22), at(21, 31).toISOString())).toBe(false) // 今天送過了
+    expect(digestDue(at(22), at(10).toISOString())).toBe(true) // 上次是早上（前一天晚上那份之後）
+  })
+  it('列出上次之後副局長做的事；沒有就不送', () => {
+    const log = [{ at: at(9).toISOString(), text: '【記帳】舊的' }, { at: at(15).toISOString(), text: '【記帳】push 並開 PR：x' }]
+    const text = digestOf([flow({ deputyLog: log })], at(12).toISOString())!
+    expect(text).toContain('1 件'); expect(text).toContain('15:00 【記帳】push 並開 PR'); expect(text).not.toContain('舊的')
+    expect(digestOf([flow({ deputyLog: log })], at(16).toISOString())).toBeNull()
+  })
+  it('副局長接手的卡片、正在自動重試的錯誤，都不通知局長', () => {
+    const items = itemsOf([flow({ error: '壞了', retrying: true, cards: [card('c1', { kind: 'approval', action: 'push', deputy: true })] })], [], {} as never)
+    expect(items).toEqual([])
   })
 })

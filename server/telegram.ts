@@ -67,7 +67,7 @@ export function itemsOf(flows: Flow[], reports: ChiefReport[], a: Actions): Item
   const out: Item[] = []
   for (const f of flows) {
     const head = `【${f.project}】`
-    if (f.error && !f.busy) out.push({ key: `err:${f.id}`, text: `${head}⚠️ ${STAGE_TEXT[f.stage]}的時候出錯了：\n${f.error}`, ok: '再試一次', onOk: () => { void a.retry(f.id) } })
+    if (f.error && !f.busy && !f.retrying) out.push({ key: `err:${f.id}`, text: `${head}⚠️ ${STAGE_TEXT[f.stage]}的時候出錯了：\n${f.error}`, ok: '再試一次', onOk: () => { void a.retry(f.id) } })
     if (f.stage === 'sort' && !f.busy && f.sort.msgs.at(-1)?.who === 'ai') {
       out.push({ key: `sort:${f.id}:${f.sort.msgs.length}`, text: `${head}分類員問你：\n${f.sort.msgs.at(-1)!.text}`, onReply: t => { void a.sortAnswer(f.id, t) } })
     }
@@ -84,7 +84,7 @@ export function itemsOf(flows: Flow[], reports: ChiefReport[], a: Actions): Item
         },
       })
     }
-    for (const c of f.cards.filter(x => x.status === 'open')) {
+    for (const c of f.cards.filter(x => x.status === 'open' && !x.deputy)) { // 副局長接手的不用通知
       const approval = c.kind === 'approval', plan = approval && !c.action ? f.sa.plan : undefined
       out.push({
         key: `card:${c.id}`,
@@ -113,7 +113,22 @@ export function itemsOf(flows: Flow[], reports: ChiefReport[], a: Actions): Item
 }
 
 // ---------- 送通知、收指令 ----------
-interface State { next: number; /** 在等局長的事 → 編號 */ nums: Record<string, number>; /** 通知過的 */ seen: string[] }
+interface State { next: number; /** 在等局長的事 → 編號 */ nums: Record<string, number>; /** 通知過的 */ seen: string[]; /** 副局長摘要送到哪個時間點 */ digestAt?: string }
+
+/** 每晚幾點送副局長摘要（本地時間） */
+export const DIGEST_AT = { h: 21, m: 30 }
+/** 副局長從 since 之後做了什麼；沒有就回 null */
+export function digestOf(flows: Flow[], since: string): string | null {
+  const list = flows.flatMap(f => f.deputyLog || []).filter(x => x.at > since).sort((a, b) => a.at.localeCompare(b.at))
+  if (!list.length) return null
+  const hm = (iso: string) => new Date(iso).toTimeString().slice(0, 5)
+  return `🧑‍💼 副局長今天幫你處理了 ${list.length} 件：\n${list.map(x => `・${hm(x.at)} ${x.text}`).join('\n')}\n\n有哪件不該自動處理的，跟 Claude 說。`
+}
+/** 現在該不該送摘要：過了今天的 DIGEST_AT，而且今天的還沒送 */
+export function digestDue(now: Date, last: string | undefined): boolean {
+  const at = new Date(now); at.setHours(DIGEST_AT.h, DIGEST_AT.m, 0, 0)
+  return now >= at && (!last || new Date(last) < at)
+}
 export interface TgDeps {
   api: Api; user: number; file: string
   flows(): Flow[]; reports(): ChiefReport[]
@@ -186,7 +201,14 @@ export function createTelegram(d: TgDeps) {
       return `【${f.project}】${STAGE_TEXT[f.stage]}${sl.length ? `，小功能 ${n}/${sl.length}` : ''}${doing ? `，正在做「${doing.title}」` : ''}${f.busy ? `\n　${f.busy}` : ''}${f.error ? `\n　⚠️ ${f.error}` : ''}`
     }).join('\n') || '現在沒有專案。') + `\n\n${wait.length ? '在等你：\n\n' + wait.map(x => full(x, st.nums[x.key])).join('\n\n') : '沒有事在等你。'}`
   }
-  function start() { void sync(); setInterval(() => { void sync() }, 60000).unref(); log('已啟動') } // 剛才沒送成功的再送
-  return { sync, command, start }
+  /** 每晚送一次副局長摘要；沒事就不送 */
+  async function digest(now = new Date()) {
+    if (!digestDue(now, st.digestAt)) return
+    const since = st.digestAt || new Date(now.getTime() - 86400000).toISOString(), text = digestOf(d.flows(), since)
+    if (text) await send(text)
+    st.digestAt = now.toISOString(); save()
+  }
+  function start() { void sync(); setInterval(() => { void sync(); void digest().catch(e => log('摘要沒送出去：' + (e as Error).message)) }, 60000).unref(); log('已啟動') } // 剛才沒送成功的再送
+  return { sync, command, start, digest }
 }
 function fail(msg: string): never { throw new Error(msg) }

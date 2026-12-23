@@ -31,6 +31,22 @@ export interface FlowDeps {
   /** 測試用：換掉問 AI、查 PR 狀態 */
   ask?: <T>(prompt: string) => Promise<T>
   prState?(url: string): Promise<string>
+  /** 開副局長：例行的卡片（卡住要不要繼續、再修一輪、push 開 PR）和出錯重試照 DEPUTY 的規則自動處理，不用局長回 */
+  deputy?: boolean
+}
+
+/** 副局長能代同意的卡片，和同一件事（卡片的 auto 相同）最多代幾次；超過就交給局長 */
+export const DEPUTY: Partial<Record<NonNullable<FlowCard['action']>, { max: number; what: string }>> = {
+  continue: { max: 2, what: '讓卡住的工作繼續' },
+  review: { max: 1, what: '再修一輪' },
+  push: { max: Infinity, what: 'push 並開 PR' },
+}
+const LOG_MAX = 100
+/** 副局長能不能代同意這張卡片：要有規則、有 auto，而且同一件事代同意的次數還沒到上限 */
+export function deputyAllows(cards: FlowCard[], c: FlowCard) {
+  const rule = c.action && DEPUTY[c.action]
+  if (!rule || !c.auto) return false
+  return cards.filter(x => x.by === 'deputy' && x.action === c.action && x.auto === c.auto).length < rule.max
 }
 
 const now = () => new Date().toISOString()
@@ -68,8 +84,8 @@ export function createFlows(d: FlowDeps) {
   function queue(id: string, label: string, fn: (f: Flow) => Promise<void>) {
     const run = async () => {
       const f0 = get(id); if (!f0) return
-      save({ ...f0, busy: label, error: undefined })
-      try { await fn(get(id)!) } catch (e) { const f = get(id); if (f) save({ ...f, error: (e as Error).message }) }
+      save({ ...f0, busy: label, error: undefined, retrying: undefined })
+      try { await fn(get(id)!) } catch (e) { failed(id, (e as Error).message) }
       finally { const f = get(id); if (f) save({ ...f, busy: undefined }) }
     }
     const p = (chains.get(id) || Promise.resolve()).then(run, run)
@@ -81,14 +97,52 @@ export function createFlows(d: FlowDeps) {
   }
   function cards(f: Flow, from: FlowRole, texts: string[], kind: FlowCard['kind'] = 'question', extra: Pick<FlowCard, 'action' | 'taskId'> = {}) {
     const round = rid()
-    for (const text of texts) f.cards.push({ id: rid(), flowId: f.id, dept: f.dept || '', from, kind, text, status: 'open', at: now(), round, ...extra })
+    for (const text of texts) {
+      const c: FlowCard = { id: rid(), flowId: f.id, dept: f.dept || '', from, kind, text, status: 'open', at: now(), round, ...extra }
+      f.cards.push(c)
+      if (d.deputy && kind === 'approval' && deputyAllows(f.cards, c)) { c.deputy = true; setTimeout(() => deputyApprove(f.id, c.id), 0) } // 等呼叫的人 save 完再同意
+    }
+  }
+
+  // ---------- 副局長 ----------
+  function deputyLog(f: Flow, text: string): Flow {
+    return { ...f, deputyLog: [...(f.deputyLog || []), { at: now(), text: `【${f.project}】${text}` }].slice(-LOG_MAX) }
+  }
+  function deputyApprove(id: string, cardId: string) {
+    const f = get(id), c = f?.cards.find(x => x.id === cardId)
+    if (!f || !c || c.status !== 'open' || !c.deputy) return
+    c.by = 'deputy'
+    save(deputyLog(f, `${DEPUTY[c.action!]!.what}：${c.text.split('\n')[0].slice(0, 80)}`))
+    try { void Promise.resolve(approve(cardId)).catch(() => {}) } catch (e) { giveBack(id, cardId, (e as Error).message) }
+  }
+  /** 副局長沒辦法處理：卡片交回局長 */
+  function giveBack(id: string, cardId: string, why: string) {
+    const f = get(id), c = f?.cards.find(x => x.id === cardId)
+    if (!f || !c) return
+    c.deputy = false; delete c.by; if (c.status === 'approved') c.status = 'open'
+    save(deputyLog(f, `沒辦法代為同意，交回局長：${why}`))
+  }
+  /** 步驟出錯：同一步副局長自動重試一次，還是錯才通知局長 */
+  function failed(id: string, error: string) {
+    const f = get(id); if (!f) return
+    const key = `${f.stage}:${f.dev?.branch || ''}`
+    if (!d.deputy || f.autoRetry === key) return save({ ...f, error, retrying: undefined })
+    save(deputyLog({ ...f, error, autoRetry: key, retrying: true }, `出錯自動重試一次：${error.slice(0, 80)}`))
+    setTimeout(() => {
+      try {
+        // 重試真的開跑時會清掉 retrying；跑完還掛著代表重試什麼都沒做，錯誤交給局長
+        const g0 = get(id), pushed = g0?.stage === 'pr-ask' && g0.cards.filter(c => c.action === 'push').at(-1)?.status === 'approved'
+        const again = pushed ? bg(id, '正在 push 並開 PR…', () => dev.push(id)) : retry(id) // push 失敗：重試是再 push 一次，不是重新請示
+        void Promise.resolve(again).finally(() => { const g = get(id); if (g?.retrying) save({ ...g, retrying: undefined }) })
+      } catch (e) { const g = get(id); if (g) save({ ...g, retrying: undefined, error: `${error}（自動重試沒辦法：${(e as Error).message}）` }) }
+    }, 0)
   }
   const askBig = d.ask || (<T,>(p: string) => askJSON<T>(d.config(), p, 16000))
   const dev = createDev({ get, save, beat, cards, project, config: d.config, askJSON: askBig, dataDir: d.dataDir, ws: d.ws, coder: d.coder, verify: d.verify, openPR: d.openPR, onPush: d.onPush })
   /** 第 2 階段的步驟在背景跑（不佔專案的步驟佇列，三個人要能同時寫）；出錯記在流程上 */
   function bg(id: string, label: string, fn: () => Promise<unknown>) {
-    const f = get(id); if (f) save({ ...f, ...(label && { busy: label }), error: undefined })
-    return fn().catch(e => { const g = get(id); if (g) save({ ...g, busy: undefined, error: (e as Error).message }) })
+    const f = get(id); if (f) save({ ...f, ...(label && { busy: label }), error: undefined, retrying: undefined })
+    return fn().catch(e => { const g = get(id); if (g) save({ ...g, busy: undefined }); failed(id, (e as Error).message) })
       .finally(() => { const g = get(id); if (g && label && g.busy === label) save({ ...g, busy: undefined }) })
   }
 
