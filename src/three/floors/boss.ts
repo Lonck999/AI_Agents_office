@@ -4,6 +4,7 @@ import { activeItems, archivedSteps, deptColor, deptOf, waitH } from '../../doma
 import type { Build } from '../build'
 import { BD, BW, C, FH, FROST, blend, cyl, emi, mat, put, rbox, setSeed } from '../kit'
 import { makeBunny, makeDesk, makeStack, plant, rug, seat, shelf, sofa } from '../models'
+import { coupPhase, dressCast, endCoup, makeBed } from '../coup'
 
 export function floorBoss(b: Build, g: THREE.Group) {
   const { S, nav } = b
@@ -24,17 +25,27 @@ export function floorBoss(b: Build, g: THREE.Group) {
   put(g, rbox(1.3, .26, .1, mat(0xd9b46a, .3)), -12, 1.33, -7.55)
   seat(g, -12, -10, 0x2f2a24, 0)
   const ceo = makeBunny('chat', 0, { fur: 0xfbf8f2, tie: true }); ceo.position.set(-12, .15, -9.9); g.add(ceo)
-  b.deco(ceo, 'bob', 2, .2, () => { if (hostMine) nav.openMine() })
-  // 副局長：坐在局長旁邊的小桌子，例行卡片（卡住要不要繼續、再修一輪、push 開 PR、出錯重試）由它代局長同意；
-  //   剛代處理完一件，會敲一分鐘鍵盤
+  b.deco(ceo, 'bob', 2, .2, () => {
+    const ph = coupPhase()
+    if (ph === 'acting') { endCoup(); nav.toast('局長醒來了，副局長乖乖回座位') } // 睡著的局長點一下就叫醒
+    else if (ph === 'idle' && hostMine) nav.openMine()
+  })
+  // 副局長：坐在局長室門外、檔案室旁的小桌子，例行卡片（卡住要不要繼續、再修一輪、push 開 PR、出錯重試）由它代局長同意；
+  //   剛代處理完一件，會敲一分鐘鍵盤。點它會問要不要暫代局長職務（見 coup.ts）
   const log = (hostMine ? S.flows : []).flatMap(f => f.deputyLog || [])
   const last = Math.max(0, ...log.map(x => Date.parse(x.at))), day = new Date().setHours(0, 0, 0, 0)
   const done = log.filter(x => Date.parse(x.at) >= day).length
-  const dd = new THREE.Group(); dd.position.set(-15.5, 0, -10.2); g.add(dd); dd.add(makeDesk())
-  const dep = makeBunny('chat', 5, { animal: 'fox', tie: true }); dep.position.set(0, -.1, 1.05); dep.rotation.y = Math.PI; dd.add(dep); if (dep.userData.tail) dep.userData.tail.visible = false // 坐著：尾巴藏起來，免得穿過椅背
-  b.deco(dep, 'bob', 2, 1.1, () => { if (hostMine) nav.openMine() }, last + 60000)
-  b.signAt(g, -15.5, 3.4, -9.1, { f: 2, text: '副局長', sub: done ? `今天代你處理 ${done} 件` : '例行的事交給我', cls: 'ceo' })
-  setSeed(17); shelf(g, -17.2, -6.4, 8, false)
+  const dd = new THREE.Group(); dd.position.set(-3.6, 0, -9.4); dd.rotation.y = Math.PI; g.add(dd); dd.add(makeDesk()) // 桌子轉過來，副局長面朝鏡頭
+  const dep = makeBunny('chat', 5, { animal: 'fox', tie: true }); dep.position.set(-3.6, -.1, -10.45); g.add(dep); if (dep.userData.tail) dep.userData.tail.visible = false // 坐著：尾巴藏起來，免得穿過椅背
+  b.deco(dep, 'bob', 2, 1.1, () => {
+    const ph = coupPhase()
+    if (ph === 'idle') nav.openCoup()
+    else nav.toast(ph === 'run' ? '副局長正在忙⋯' : '副局長正在暫代局長職務')
+  }, last + 60000)
+  b.signAt(g, -3.6, 3.4, -9.4, { f: 2, text: '副局長', sub: done ? `今天代你處理 ${done} 件` : '例行的事交給我', cls: 'ceo' })
+  // 西牆邊的床（原本是書櫃）：局長被「請」去休息的地方
+  const bed = makeBed(g, -15.7, -7.2)
+  b.coup = { g, ceo, dep, ceoSeat: [-12, -9.9], ceoY: .15, depSeat: [-3.6, -10.45], depY: -.1, depRot: 0, blanket: bed.blanket, bedFeet: bed.feet, bedY: bed.y, ...dressCast(g, ceo, dep) }
   sofa(g, -16, -2.4, 3, Math.PI / 2); put(g, rbox(1.2, .4, 2, mat(C.OAK, .5)), -14.2, .22, -2.4)
   plant(g, -7.2, -11, 1.1); plant(g, -7.2, -1.4, .9)
   if (hostMine) b.doors.push({ o: b.anchorAt(g, dp.x, 1.7, dp.z), f: 2 })
@@ -60,7 +71,7 @@ export function floorBoss(b: Build, g: THREE.Group) {
   })
   const clerk = makeBunny('chat', 3, { fur: 0xc99d6f }); clerk.position.set(3, -.1, -2.9); g.add(clerk)
   // 檔案管理員繞著卷宗桌、書櫃前、沙發區走
-  b.wander(clerk, 2, [[3, -2.9], [-3, -3], [-3, -9.3], [3, -9.3], [9.2, -9.3], [9.6, -3], [6.5, 2.4], [-.4, 2.4]],
+  b.wander(clerk, 2, [[3, -2.9], [-3, -3], [-1.6, -9.3], [3, -9.3], [9.2, -9.3], [9.6, -3], [6.5, 2.4], [-.4, 2.4]],
     [[0, 1], [0, 5], [0, 6], [0, 7], [6, 7], [1, 2], [2, 3], [3, 4], [4, 5], [1, 7], [5, 6]])
   rug(g, 3, 5.5, 9, 6, 0xcfc2ad, .01); sofa(g, 3, 8.3, 4.2, Math.PI); sofa(g, -.8, 5.5, 3, Math.PI / 2)
   put(g, rbox(2.4, .4, 1.2, mat(C.WAL, .5)), 3, .22, 5.2); plant(g, 10.4, 10.4, 1); plant(g, -4.6, 10.4, 1)

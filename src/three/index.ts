@@ -6,6 +6,7 @@ import { createSound } from '../audio/sound'
 import { leaders, ui, type SheetType } from '../bridge'
 import type { DeskObj } from '../domain/types'
 import { animate } from './animate'
+import { coupPhase, startCoup, stepCoup } from './coup'
 import { stepActors } from './actors'
 import { Build, ground, type Nav, type Obj, type Store } from './build'
 import { floorBoss } from './floors/boss'
@@ -47,6 +48,8 @@ export interface OfficeApi {
   openFloor(): void
   setPreview(on: boolean): void
   lockNow(): void
+  /** 副局長暫代局長職務（小劇場開演） */
+  coup(): void
   dispose(): void
 }
 
@@ -63,7 +66,7 @@ export function mountOffice({ stage, store: S }: { stage: HTMLElement; store: St
   const placer = new LabelPlacer()
 
   /* ---------- 蓋大樓 ---------- */
-  const nav: Nav = { go, openLounge: () => openLounge(), openBoard, openMine, openSend, openWall, openGate, lockNow, openArchive, openChief, openMeeting, openSort, openRole, openTasks }
+  const nav: Nav = { go, openLounge: () => openLounge(), openBoard, openMine, openSend, openWall, openGate, lockNow, openArchive, openChief, openMeeting, openSort, openRole, openTasks, openCoup: () => openSheet('coup'), toast: m => toast(m) }
 
   function clearWorld() {
     rig.world.traverse(o => { // 材質有快取共用，不丟；自己畫的（任務牆螢幕）才丟
@@ -207,7 +210,8 @@ export function mountOffice({ stage, store: S }: { stage: HTMLElement; store: St
   function tick(now: number) {
     if (!REDUCE) animate(b.objs, (now - t0) / 1000, rig.curVF)
     stepActors(b.actors, Date.now(), (now - t0) / 1000)
-    if (b.door) { const r = b.door.pivot.rotation; r.y += (b.door.target - r.y) * (REDUCE ? 1 : .06) }
+    stepCoup(b.coup, (now - t0) / 1000, k => snd.play(k))
+    if (b.door) { const r = b.door.pivot.rotation, to = coupPhase() === 'run' ? -1.75 : b.door.target; r.y += (to - r.y) * (REDUCE ? 1 : .06) } // 副局長進出局長室時門要開著
     rig.step(REDUCE)
     rig.render()
     placer.place(placed, rig.cam, leaders.el)
@@ -224,6 +228,7 @@ export function mountOffice({ stage, store: S }: { stage: HTMLElement; store: St
   return {
     go, turn: d => { rig.yawT += d }, openDesk, cycleSound: () => snd.cycle(), close, toast, play: k => snd.play(k),
     openItem, openLounge, openBoard, openMine, openSend, openWall, openArchive, openChief, openMeeting, openSort, openRole, openTasks, openGuide, openGate, openFloor, setPreview, lockNow,
+    coup() { startCoup() },
     dispose() {
       cancelAnimationFrame(raf); clearTimeout(rt); stopWatch(); unbind(); snd.dispose()
       removeEventListener('resize', onResize)
