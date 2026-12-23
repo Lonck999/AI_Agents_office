@@ -142,6 +142,10 @@ export interface FlowCard {
   /** 按「同意」要做的事：沒寫＝同意架構；slices＝同意切法；review＝科長退太多次，再修一輪；design＝同意設計；continue＝讓卡住／超過上限的任務繼續；push＝push 並開 PR；qa＝瀏覽器測試（同意＝通過，回覆＝沒過的報告） */
   action?: 'review' | 'slices' | 'design' | 'continue' | 'push' | 'qa'
   taskId?: string
+  /** 副局長可以代為同意的卡片：同一個值的卡片副局長最多代同意幾次，看 server/flow.ts 的 DEPUTY */
+  auto?: string
+  /** 副局長接手了（Telegram 不用通知局長）；by＝誰同意的 */
+  deputy?: boolean; by?: 'deputy'
 }
 /** 一段動畫：角色走去找另一個角色（visit），或下樓到交流區留言（lounge） */
 export interface Beat { id: string; at: string; dept: string; actor: FlowRole; kind: 'visit' | 'lounge'; target?: FlowRole; ask?: boolean
@@ -176,6 +180,10 @@ export interface Flow {
   beats: Beat[]
   busy?: string // 後端正在做什麼（給畫面顯示「SA 規劃中…」）
   error?: string
+  /** 副局長已經自動重試過的步驟（同一步只自動重試一次）；retrying＝正在自動重試，先不通知局長 */
+  autoRetry?: string; retrying?: boolean
+  /** 副局長代局長做了什麼（每晚摘要用） */
+  deputyLog?: { at: string; text: string }[]
   updatedAt: string
 }
 export interface FlowsDoc { list: Flow[]; updatedAt?: string }
