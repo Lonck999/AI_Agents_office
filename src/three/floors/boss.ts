@@ -37,12 +37,14 @@ export function floorBoss(b: Build, g: THREE.Group) {
   const done = log.filter(x => Date.parse(x.at) >= day).length
   const dd = new THREE.Group(); dd.position.set(-3.6, 0, -9.4); dd.rotation.y = Math.PI; g.add(dd); dd.add(makeDesk()) // 桌子轉過來，副局長面朝鏡頭
   const dep = makeBunny('chat', 5, { animal: 'fox', tie: true }); dep.position.set(-3.6, -.1, -10.45); g.add(dep); if (dep.userData.tail) dep.userData.tail.visible = false // 坐著：尾巴藏起來，免得穿過椅背
-  b.deco(dep, 'bob', 2, 1.1, () => {
+  const tapDep = () => {
     const ph = coupPhase()
     if (ph === 'idle') nav.openCoup()
     else nav.toast(ph === 'run' ? '副局長正在忙⋯' : '副局長正在暫代局長職務')
-  }, last + 60000)
-  b.signAt(g, -3.6, 3.4, -9.4, { f: 2, text: '副局長', sub: done ? `今天代你處理 ${done} 件` : '例行的事交給我', cls: 'ceo' })
+  }
+  b.deco(dep, 'bob', 2, 1.1, tapDep, last + 60000)
+  // 名牌也能點（比狐狸本身好點，整層看的時候狐狸很小）
+  b.signAt(g, -3.6, 3.4, -9.4, { f: 2, text: '副局長', sub: done ? `今天代你處理 ${done} 件` : '例行的事交給我', cls: 'ceo', act: tapDep, aria: '副局長：點了問要不要暫代局長職務' })
   // 西牆邊的床（原本是書櫃）：局長被「請」去休息的地方
   const bed = makeBed(g, -15.7, -7.2)
   b.coup = { g, ceo, dep, ceoSeat: [-12, -9.9], ceoY: .15, depSeat: [-3.6, -10.45], depY: -.1, depRot: 0, blanket: bed.blanket, bedFeet: bed.feet, bedY: bed.y, ...dressCast(g, ceo, dep) }
