@@ -6,7 +6,7 @@ import { activeProjects, DEV_STATUS, hasTeam, ROLE_NAME, roleIcon, teamSize, wal
 import type { FlowRole } from '../../domain/types'
 import type { Actor } from '../actors'
 import { DESK_OFF, DEV_POD, POD_D, POD_OF, POD_W, SEAT, SEAT_SLOT, STAFF_ROW_Z, TEAM_POD } from '../team'
-import { isLocal } from '../../composables/useLocal'
+import { hasOffice } from '../../composables/useLocal'
 import type { Build } from '../build'
 import { BD, BW, C, CLEAR, FROST, blend, cyl, emi, mat, put, rbox } from '../kit'
 import { makeBunny, makeChair, makeDesk, plant, rug } from '../models'
@@ -21,7 +21,7 @@ export function floorDept(b: Build, g: THREE.Group, f: number, r: DeptRoom, i: n
   rug(g, 0, 0, BW - .4, BD - .4, blend(r.color, 0xf1ede6, .85), -.025)
   rug(g, -2, 0, 30.4, 22.4, blend(r.color, 0xf1ede6, .7), .005)
   // 每 4 位一座玻璃隔間（2×2，跟原版一樣）；門鎖著是霧面，開門後變透明
-  const withTeam = isLocal.value && hasTeam(r.name)
+  const withTeam = hasOffice.value && hasTeam(r.name)
   const shown = r.items.slice().sort((a, b) => waitH(b) - waitH(a)).slice(0, withTeam ? 12 : MAX)
   const n = shown.length, pods = Math.ceil(n / 4)
   const cols = withTeam ? Math.min(3, pods) : pods === 4 ? 2 : Math.min(3, pods), rows = Math.ceil(pods / Math.max(1, cols))
@@ -47,10 +47,10 @@ export function floorDept(b: Build, g: THREE.Group, f: number, r: DeptRoom, i: n
   put(g, rbox(1, 1, 6, mat(C.WHITE, .4)), 17.3, .5, 3.5); put(g, rbox(1.1, .08, 6.1, mat(C.MARBLE, .3)), 17.3, 1.03, 3.5)
   put(g, cyl(.25, .25, .6, 12, mat(0x9ec7d6, .2)), 17.3, 1.37, 1.6)
   plant(g, -17, 10.6, 1); plant(g, 13.4, 10.6, 1); plant(g, -17, -10.6, .9)
-  if (isLocal.value) chief(b, g, f, r.name)
+  if (hasOffice.value) chief(b, g, f, r.name)
   if (withTeam) team(b, g, f, r.name, glass, r.color)
   b.signAt(g, -2, withTeam ? 4.2 : 3.7, -11.4, { // 有任務牆時招牌掛高一點，別擋到螢幕
-    f, go: id, text: r.name, ...(withTeam ? { act: () => b.nav.openTasks(r.name), aria: r.name + '科任務牆：點開看所有案子和現況' } : {}), n: r.items.length, team: isLocal.value ? teamSize(r.name) : 0, proj: isLocal.value && host.key === b.S.myKey ? activeProjects(b.S.flows, b.S.projects, r.name) : undefined, extra: Math.max(0, r.items.length - n),
+    f, go: id, text: r.name, ...(withTeam ? { act: () => b.nav.openTasks(r.name), aria: r.name + '科任務牆：點開看所有案子和現況' } : {}), n: r.items.length, team: hasOffice.value ? teamSize(r.name) : 0, proj: hasOffice.value && host.key === b.S.myKey ? activeProjects(b.S.flows, b.S.projects, r.name) : undefined, extra: Math.max(0, r.items.length - n),
     oldest: Math.max(0, ...r.items.map(waitH)), color: r.color,
   })
 }

@@ -27,5 +27,5 @@ export interface ClaudeRuntime {
 }
 
 declare global {
-  interface Window { claude?: ClaudeRuntime }
+  interface Window { claude?: ClaudeRuntime; /** 快照版（scripts/snapshot.mjs 包進頁面的資料） */ __OFFICE_SNAPSHOT__?: import('./snapshot').Snapshot }
 }

@@ -12,6 +12,8 @@ export interface SetupState {
 }
 export const setup = reactive<{ state: SetupState | null; editing: boolean }>({ state: null, editing: false })
 export const isLocal = computed(() => runtimeMode.value === 'local')
+/** 畫面上要不要有 AI 團隊、科長、分類員：本機版，或本機版的快照（只看不能動） */
+export const hasOffice = computed(() => runtimeMode.value === 'local' || runtimeMode.value === 'snapshot')
 export const githubReady = computed(() => isLocal.value && !!setup.state?.github)
 /** 本機版還沒登入 AI 和 GitHub：只能去 1F 服務台設定，其他功能都不能用 */
 export const needsLogin = computed(() => isLocal.value && !!setup.state && !setup.state.ready)
