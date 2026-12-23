@@ -51,7 +51,7 @@ export const useOfficeStore = defineStore('office', () => {
   const chiefReports = ref<ChiefReport[]>([])
   const flows = ref<Flow[]>([])
   /** 只有會影響 3D 場景的部分變了才重蓋（busy 文字之類的不算） */
-  const flowsKey = computed(() => flows.value.map(f => f.id + f.stage + (f.sort.seen ? 1 : 0) + f.beats.map(x => x.id).join() + f.cards.filter(c => c.status === 'open').length + (f.dev?.tasks.map(t => t.status[0] + t.title).join() || '')).join('|'))
+  const flowsKey = computed(() => flows.value.map(f => f.id + f.stage + (f.sort.seen ? 1 : 0) + f.beats.map(x => x.id).join() + f.cards.filter(c => c.status === 'open').length + (f.dev?.tasks.map(t => t.status[0] + t.title).join() || '') + ':' + (f.deputyLog?.at(-1)?.at || '')).join('|'))
   const chiefMeta = ref<{ checkedAt?: string; nextAt?: string; running?: boolean; error?: string }>({})
   const customDepts = ref<string[]>([]) // 自己新增的科室（私人資料）
   const hiddenDepts = ref<string[]>([]) // 刪掉的內建科室

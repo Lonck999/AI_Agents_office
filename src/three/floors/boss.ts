@@ -3,7 +3,7 @@ import * as THREE from 'three'
 import { activeItems, archivedSteps, deptColor, deptOf, waitH } from '../../domain/rules'
 import type { Build } from '../build'
 import { BD, BW, C, FH, FROST, blend, cyl, emi, mat, put, rbox, setSeed } from '../kit'
-import { makeBunny, makeStack, plant, rug, seat, shelf, sofa } from '../models'
+import { makeBunny, makeDesk, makeStack, plant, rug, seat, shelf, sofa } from '../models'
 
 export function floorBoss(b: Build, g: THREE.Group) {
   const { S, nav } = b
@@ -25,6 +25,15 @@ export function floorBoss(b: Build, g: THREE.Group) {
   seat(g, -12, -10, 0x2f2a24, 0)
   const ceo = makeBunny('chat', 0, { fur: 0xfbf8f2, tie: true }); ceo.position.set(-12, .15, -9.9); g.add(ceo)
   b.deco(ceo, 'bob', 2, .2, () => { if (hostMine) nav.openMine() })
+  // 副局長：坐在局長旁邊的小桌子，例行卡片（卡住要不要繼續、再修一輪、push 開 PR、出錯重試）由它代局長同意；
+  //   剛代處理完一件，會敲一分鐘鍵盤
+  const log = (hostMine ? S.flows : []).flatMap(f => f.deputyLog || [])
+  const last = Math.max(0, ...log.map(x => Date.parse(x.at))), day = new Date().setHours(0, 0, 0, 0)
+  const done = log.filter(x => Date.parse(x.at) >= day).length
+  const dd = new THREE.Group(); dd.position.set(-15.5, 0, -10.2); g.add(dd); dd.add(makeDesk())
+  const dep = makeBunny('chat', 5, { animal: 'fox', tie: true }); dep.position.set(0, -.1, 1.05); dep.rotation.y = Math.PI; dd.add(dep); if (dep.userData.tail) dep.userData.tail.visible = false // 坐著：尾巴藏起來，免得穿過椅背
+  b.deco(dep, 'bob', 2, 1.1, () => { if (hostMine) nav.openMine() }, last + 60000)
+  b.signAt(g, -15.5, 3.4, -9.1, { f: 2, text: '副局長', sub: done ? `今天代你處理 ${done} 件` : '例行的事交給我', cls: 'ceo' })
   setSeed(17); shelf(g, -17.2, -6.4, 8, false)
   sofa(g, -16, -2.4, 3, Math.PI / 2); put(g, rbox(1.2, .4, 2, mat(C.OAK, .5)), -14.2, .22, -2.4)
   plant(g, -7.2, -11, 1.1); plant(g, -7.2, -1.4, .9)
