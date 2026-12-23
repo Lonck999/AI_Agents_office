@@ -13,10 +13,25 @@ export function animate(objs: Obj[], t: number, curVF: number) {
     if (o.tea || o.deco === 'bob') { b.position.y = y0 + Math.sin(t * 1.3 + o.phase) * .03; continue }
     if (o.deco === 'jog') { b.position.y = y0 + Math.abs(Math.sin(t * 7)) * .16; b.rotation.z = Math.sin(t * 7) * .06; continue }
     if (!o.a) continue
-    if (o.a.status === 'running') { b.position.y = y0 + Math.abs(Math.sin(t * 8 + o.phase)) * .06; ud.head!.rotation.x = Math.sin(t * 8) * .05 }
+    const busy = o.a.status === 'running'
+    if (busy) { b.position.y = y0 + Math.abs(Math.sin(t * 8 + o.phase)) * .03; ud.head!.rotation.x = .12 + Math.sin(t * 8) * .04 }
     else { b.position.y = y0 + Math.sin(t * 1.5 + o.phase) * .04; b.rotation.z = Math.sin(t * 1.2 + o.phase) * .04 }
+    typing(b, busy, t, o.phase)
     if (ud.arm?.visible) { const sp = (o.h || 0) >= LATE ? 7 : 3.5; ud.arm.rotation.z = -.35 + Math.sin(t * sp + o.phase) * .35 }
   }
+}
+
+/** 打字：兩隻手伸到鍵盤上輪流敲（on=false 就把手收起來） */
+export function typing(b: THREE.Object3D, on: boolean, t: number, phase = 0) {
+  const paws = (b.userData as Partial<Bunny['userData']>).paws
+  if (!paws) return
+  paws.visible = on
+  if (!on) return
+  paws.children.forEach((p, k) => {
+    const tap = Math.max(0, Math.sin(t * 13 + phase + k * Math.PI)) // 左右手輪流，往下敲一下再抬起
+    p.rotation.x = .22 + tap * .22
+    p.rotation.y = (k ? -1 : 1) * (.2 + Math.sin(t * 2.3 + phase + k) * .06) // 手在鍵盤上左右移一點
+  })
 }
 
 const SPEED = 1.1 // 每秒走幾格

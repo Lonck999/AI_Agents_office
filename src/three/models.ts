@@ -5,7 +5,7 @@ import { C, FH, ball, cyl, emi, mat, put, rbox, rnd } from './kit'
 export const PALETTE = [0xd9733b, 0x3f6fb5, 0x2f8a74, 0x8a5cc2] // 成員代表色
 
 export interface BunnyOpts { animal?: string; shade?: number; fur?: number; tie?: boolean; beret?: number; scarf?: number }
-export interface BunnyData { head: THREE.Mesh; arm: THREE.Group; y0?: number; /** 尾巴（坐在椅子上時藏起來，免得穿過椅背） */ tail?: THREE.Object3D }
+export interface BunnyData { head: THREE.Mesh; arm: THREE.Group; /** 打字用的兩隻手（平常藏起來） */ paws?: THREE.Group; y0?: number; /** 尾巴（坐在椅子上時藏起來，免得穿過椅背） */ tail?: THREE.Object3D }
 export type Bunny = THREE.Group & { userData: BunnyData }
 
 const KIND_FUR: Record<string, number[]> = {
@@ -72,7 +72,11 @@ export function makeBunny(kind: string, i: number, opt: BunnyOpts = {}): Bunny {
   if (opt.tie) { put(g, rbox(.16, .5, .04, mat(0x8f2b25)), 0, 1.38, .42); put(g, rbox(.3, .08, .04, mat(0xffffff)), 0, 1.66, .42) }
   const arm = new THREE.Group(); put(arm, rbox(.2, .8, .2, fur), 0, .4, 0)
   arm.position.set(.55, 1.55, 0); arm.visible = false; g.add(arm) // 等太久會舉手
-  g.userData = { head, arm, tail }
+  // 打字的兩隻手：從肩膀往前（+z，臉朝的方向）伸到桌上的鍵盤，平常藏起來
+  const paws = new THREE.Group()
+  ;[-1, 1].forEach(s => { const p = new THREE.Group(); put(p, rbox(.18, .18, .62, fur), 0, 0, .31); put(p, rbox(.2, .14, .16, fur), 0, -.02, .64); p.position.set(s * .5, 1.42, .2); paws.add(p) })
+  paws.visible = false; g.add(paws)
+  g.userData = { head, arm, paws, tail }
   return g
 }
 

@@ -3,6 +3,7 @@
 import * as THREE from 'three'
 import { BEAT_MAX_AGE, legAt, legsTotal, type Leg } from '../domain/flow'
 import type { Beat, FlowRole } from '../domain/types'
+import { typing } from './animate'
 import { chairOut, legsFor, SEAT } from './team'
 
 export interface Actor {
@@ -57,6 +58,9 @@ export function stepActors(list: Actor[], now: number, t: number) {
       h.position.set(x, a.homeY + Math.sin(t * 1.5 + x) * .03, z); h.rotation.y = a.homeRot; h.rotation.z = 0
       a.chair?.position.set(x, 0, z)
       setTail(h, false)
+      const busy = a.idle === '⌨️' // 寫程式、自我檢查中：伸手敲鍵盤
+      typing(h, busy, t, x)
+      ;(h.userData.head as THREE.Object3D | undefined)?.rotation.set(busy ? .12 : 0, 0, 0) // 低頭看螢幕
       setIcon(a, ''); show(a.talkTag.el, false); continue
     }
     const p = legAt(legs(cur.b), cur.sec)
@@ -64,6 +68,7 @@ export function stepActors(list: Actor[], now: number, t: number) {
     const inLobby = p.leg.floor === 'lobby'
     h.visible = !inLobby; if (v) v.visible = inLobby
     const body = inLobby && v ? v : h
+    typing(h, false, t); if (v) typing(v, false, t) // 起身走動時把手收起來
     // 椅子：坐著滑動時跟著身體、站起來後停在拉開的位置、其他時候在原位
     const [sx, sz] = SEAT[a.role], [ox, oz] = chairOut(a.role)
     if (p.leg.chair === 'move') a.chair?.position.set(p.x, 0, p.z)
