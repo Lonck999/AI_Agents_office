@@ -10,6 +10,7 @@ export function animate(objs: Obj[], t: number, curVF: number) {
     const b = o.b, ud = b.userData as Partial<Bunny['userData']>
     const y0 = ud.y0 ??= b.position.y
     if (o.walk) { wander(b, o.walk, t, o.phase); continue }
+    if (o.busyUntil !== undefined) { const on = Date.now() < o.busyUntil; typing(b, on, t, o.phase); ud.head!.rotation.x = on ? .12 : 0 }
     if (o.tea || o.deco === 'bob') { b.position.y = y0 + Math.sin(t * 1.3 + o.phase) * .03; continue }
     if (o.deco === 'jog') { b.position.y = y0 + Math.abs(Math.sin(t * 7)) * .16; b.rotation.z = Math.sin(t * 7) * .06; continue }
     if (!o.a) continue

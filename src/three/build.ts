@@ -34,6 +34,8 @@ export interface Obj {
   b: THREE.Object3D; f: number; phase: number
   a?: Item; m?: Member; room?: string; h?: number
   tea?: boolean; deco?: 'bob' | 'jog'; act?: () => void
+  /** 這個時間（ms）之前在忙：伸手敲鍵盤（副局長剛代局長處理事情） */
+  busyUntil?: number
   walk?: Walk
 }
 /** 會自己走來走去的 NPC：在幾個定點之間沿著連線走（連線都避開家具），pts[0] 是它的座位 */
@@ -91,7 +93,7 @@ export class Build {
     return a
   }
   anchorAt(parent: THREE.Object3D, x: number, y: number, z: number) { return put(parent, new THREE.Object3D(), x, y, z) }
-  deco(b: THREE.Object3D, kind: 'bob' | 'jog', f: number, phase = 0, act?: () => void) { this.objs.push({ deco: kind, b, f, phase, act }) }
+  deco(b: THREE.Object3D, kind: 'bob' | 'jog', f: number, phase = 0, act?: () => void, busyUntil?: number) { this.objs.push({ deco: kind, b, f, phase, act, busyUntil }) }
   /** 讓 NPC 在 pts 之間閒晃；edges 是可以直走、不會穿過家具的兩點 */
   wander(b: THREE.Object3D, f: number, pts: [number, number][], edges: [number, number][], act?: () => void) {
     const nb = pts.map(() => [] as number[])
