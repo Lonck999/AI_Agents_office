@@ -25,11 +25,11 @@ export interface CoupCast {
 const SPEED = 2.2
 // 路線：副局長座位 → 繞過自己的桌子 → 局長室門口 → 進門 → 局長座位旁
 const GO: XZ[] = [[-3.6, -10.45], [-5.3, -10.4], [-5.3, -6], [-7.4, -6], [-9.3, -7], [-9.3, -10.3], [-10.6, -10.2]]
-// 拖人：從局長座位往東出來、往南、往西到床邊（局長跟在副局長後面）
-const DRAG: XZ[] = [[-12, -10.1], [-9.3, -10.25], [-9.3, -4.6], [-13.6, -4.6]]
+// 拖人：從局長座位往東出來、往南繞過辦公桌、往西到床尾（局長跟在副局長後面）
+const DRAG: XZ[] = [[-12, -10.1], [-9.3, -10.25], [-9.3, -6.6], [-15.2, -6.6]]
 const TOW = 2.7 // 局長（腳）落後副局長多遠
 // 回局長位子坐下
-const BACK: XZ[] = [[-13.6, -4.6], [-9.3, -4.6], [-9.3, -10.3], [-12, -10.3]]
+const BACK: XZ[] = [[-15.2, -6.6], [-9.3, -6.6], [-9.3, -10.3], [-12, -10.3]]
 
 const len = (p: XZ[]) => p.slice(1).reduce((s, q, i) => s + Math.hypot(q[0] - p[i][0], q[1] - p[i][1]), 0)
 function at(p: XZ[], d: number): { x: number; z: number; h: number } {
@@ -123,7 +123,7 @@ export function stepCoup(c: CoupCast | null, t: number, play: (s: string) => voi
     ceo.rotation.z = Math.sin(t * 6) * .05
   } else { // 躺在床上
     ceo.position.set(c.bedFeet[0], c.bedY, c.bedFeet[1])
-    ceo.rotation.y = Math.PI / 2; ceo.rotation.x = -Math.PI / 2
+    ceo.rotation.y = 0; ceo.rotation.x = -Math.PI / 2 // 頭朝北牆
   }
 
   // 頭上的星星、Zzz 跟著頭
@@ -163,16 +163,17 @@ function mats(fur: string) {
   return (cache = { spiral, mouth, closed, star, z })
 }
 
-/** 床（頭靠西牆）：回傳被子和局長躺上去的位置 */
+/** 床：頭靠北牆（-z）。回傳被子和局長躺上去的位置（腳的位置，頭朝 -z） */
 export function makeBed(g: THREE.Group, x: number, z: number) {
-  const L = 3.2, W = 2.2
-  put(g, rbox(L, .5, W, mat(0x7a5a43, .6)), x, .3, z) // 床架
-  put(g, rbox(L - .1, .3, W - .1, mat(0xf4f0e8, .8)), x, .7, z) // 床墊
-  put(g, rbox(.2, 1.6, W + .1, mat(0x6b4e36, .6)), x - L / 2 - .05, .8, z) // 床頭板
-  put(g, rbox(.9, .22, 1.3, mat(0xffffff, .8)), x - L / 2 + .65, .95, z) // 枕頭
-  const blanket = put(g, rbox(1.9, .9, W - .05, mat(0x9ec0dd, .85)), x + .4, 1.3, z)
+  const L = 3.2, W = 2.2, bg = new THREE.Group()
+  bg.position.set(x, 0, z); bg.rotation.y = -Math.PI / 2; g.add(bg) // 床的本地 -x（床頭）轉成 -z
+  put(bg, rbox(L, .5, W, mat(0x7a5a43, .6)), 0, .3, 0) // 床架
+  put(bg, rbox(L - .1, .3, W - .1, mat(0xf4f0e8, .8)), 0, .7, 0) // 床墊
+  put(bg, rbox(.2, 1.6, W + .1, mat(0x6b4e36, .6)), -L / 2 - .05, .8, 0) // 床頭板
+  put(bg, rbox(.9, .22, 1.3, mat(0xffffff, .8)), -L / 2 + .65, .95, 0) // 枕頭
+  const blanket = put(bg, rbox(1.9, .9, W - .05, mat(0x9ec0dd, .85)), .4, 1.3, 0)
   blanket.visible = false
-  return { blanket, feet: [x + L / 2 - .25, z] as XZ, y: 1.33 }
+  return { blanket, feet: [x, z + L / 2 - .25] as XZ, y: 1.33 }
 }
 
 /** 掛上球棍、蚊香眼、睡臉、星星、Zzz */
