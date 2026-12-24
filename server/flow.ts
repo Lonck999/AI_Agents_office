@@ -31,8 +31,9 @@ export interface FlowDeps {
   /** 測試用：換掉問 AI、查 PR 狀態 */
   ask?: <T>(prompt: string) => Promise<T>
   prState?(url: string): Promise<string>
-  /** 開副局長：例行的卡片（卡住要不要繼續、再修一輪、push 開 PR）和出錯重試照 DEPUTY 的規則自動處理，不用局長回 */
-  deputy?: boolean
+  /** 開副局長：例行的卡片（卡住要不要繼續、再修一輪、push 開 PR）和出錯重試照 DEPUTY 的規則自動處理，不用局長回；
+   *  修 bug 時 PM 附了建議的題目直接採用建議、SA 的切法也代同意 */
+  deputy?: boolean | (() => boolean)
 }
 
 /** 副局長能代同意的卡片，和同一件事（卡片的 auto 相同）最多代幾次；超過就交給局長 */
@@ -40,6 +41,12 @@ export const DEPUTY: Partial<Record<NonNullable<FlowCard['action']>, { max: numb
   continue: { max: 2, what: '讓卡住的工作繼續' },
   review: { max: 1, what: '再修一輪' },
   push: { max: Infinity, what: 'push 並開 PR' },
+  slices: { max: 1, what: '同意 SA 的切法' }, // 只有修 bug 的切法帶 auto（dev.ts）；局長提意見重切就交回局長
+}
+/** 題目裡 PM 建議的答案：「…？（建議：…）」的括號內容，沒有就回空字串 */
+export function suggestionOf(text: string) {
+  const i = text.lastIndexOf('（建議：')
+  return i < 0 ? '' : text.slice(i + 4).replace(/）\s*$/, '').trim()
 }
 const LOG_MAX = 100
 /** 副局長能不能代同意這張卡片：要有規則、有 auto，而且同一件事代同意的次數還沒到上限 */
@@ -92,16 +99,19 @@ export function createFlows(d: FlowDeps) {
     chains.set(id, p)
     return p
   }
+  /** 副局長現在有沒有在代理（局長室按「是」開始、叫醒局長停止） */
+  const deputyOn = () => typeof d.deputy === 'function' ? d.deputy() : !!d.deputy
   function beat(f: Flow, b: Omit<Beat, 'id' | 'at' | 'dept'>, delayMs = 0) {
     f.beats.push({ id: rid(), at: new Date(Date.now() + delayMs).toISOString(), dept: f.dept || '', ...b })
   }
   function cards(f: Flow, from: FlowRole, texts: string[], kind: FlowCard['kind'] = 'question', extra: Pick<FlowCard, 'action' | 'taskId'> = {}) {
-    const round = rid()
+    const round = rid(), made: FlowCard[] = []
     for (const text of texts) {
       const c: FlowCard = { id: rid(), flowId: f.id, dept: f.dept || '', from, kind, text, status: 'open', at: now(), round, ...extra }
-      f.cards.push(c)
-      if (d.deputy && kind === 'approval' && deputyAllows(f.cards, c)) { c.deputy = true; setTimeout(() => deputyApprove(f.id, c.id), 0) } // 等呼叫的人 save 完再同意
+      f.cards.push(c); made.push(c)
+      if (deputyOn() && kind === 'approval' && deputyAllows(f.cards, c)) { c.deputy = true; setTimeout(() => deputyApprove(f.id, c.id), 0) } // 等呼叫的人 save 完再同意
     }
+    return made
   }
 
   // ---------- 副局長 ----------
@@ -115,18 +125,26 @@ export function createFlows(d: FlowDeps) {
     save(deputyLog(f, `${DEPUTY[c.action!]!.what}：${c.text.split('\n')[0].slice(0, 80)}`))
     try { void Promise.resolve(approve(cardId)).catch(() => {}) } catch (e) { giveBack(id, cardId, (e as Error).message) }
   }
+  /** 修 bug 時 PM 的題目：副局長採用 PM 建議的答案 */
+  function deputyAnswer(id: string, cardId: string, answer: string) {
+    const f = get(id), c = f?.cards.find(x => x.id === cardId)
+    if (!f || !c || c.status !== 'open' || !c.deputy) return
+    c.by = 'deputy'
+    save(deputyLog(f, `採用 PM 的建議回答：${c.text.slice(0, c.text.lastIndexOf('（建議：')).slice(0, 60)} → ${answer.slice(0, 60)}`))
+    try { void Promise.resolve(reply(cardId, answer)).catch(() => {}) } catch (e) { giveBack(id, cardId, (e as Error).message) }
+  }
   /** 副局長沒辦法處理：卡片交回局長 */
   function giveBack(id: string, cardId: string, why: string) {
     const f = get(id), c = f?.cards.find(x => x.id === cardId)
     if (!f || !c) return
-    c.deputy = false; delete c.by; if (c.status === 'approved') c.status = 'open'
+    c.deputy = false; delete c.by; if (c.status === 'approved' || c.status === 'answered') { c.status = 'open'; delete c.answer; delete c.answeredAt }
     save(deputyLog(f, `沒辦法代為同意，交回局長：${why}`))
   }
   /** 步驟出錯：同一步副局長自動重試一次，還是錯才通知局長 */
   function failed(id: string, error: string) {
     const f = get(id); if (!f) return
     const key = `${f.stage}:${f.dev?.branch || ''}`
-    if (!d.deputy || f.autoRetry === key) return save({ ...f, error, retrying: undefined })
+    if (!deputyOn() || f.autoRetry === key) return save({ ...f, error, retrying: undefined })
     save(deputyLog({ ...f, error, autoRetry: key, retrying: true }, `出錯自動重試一次：${error.slice(0, 80)}`))
     setTimeout(() => {
       try {
@@ -364,7 +382,9 @@ ${PM_ASK_RULES}
     const g = get(f.id)!, qs = strs(r.questions)
     if (!r.done && qs.length && rounds < PM_MAX_ROUNDS) {
       g.change!.rounds++
-      cards(g, 'pm', qs); beat(g, { actor: 'pm', kind: 'lounge' })
+      const made = cards(g, 'pm', qs); beat(g, { actor: 'pm', kind: 'lounge' })
+      // 修 bug：附了建議的題目副局長直接採用，沒附的才留給局長（等 save 完再回）
+      if (deputyOn() && bug) for (const c of made) { const s = suggestionOf(c.text); if (s) { c.deputy = true; setTimeout(() => deputyAnswer(f.id, c.id, s), 0) } }
       save({ ...g, stage: 'change-ask' }); return
     }
     const brief = String(r.brief || '').trim() || [ch.text, ...(ch.qa.length ? [qaText(ch.qa)] : [])].join('\n\n') // 問滿了還沒寫：原話交給 SA，不要弄丟
