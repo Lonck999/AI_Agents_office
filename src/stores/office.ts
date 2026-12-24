@@ -38,6 +38,7 @@ export const useOfficeStore = defineStore('office', () => {
   let floorsRef: DocRef | null = null
   let projectsRef: DocRef | null = null
   let chiefRef: DocRef | null = null
+  let deputyRef: DocRef | null = null
 
   // ---------- 原始資料（db 快照） ----------
   const raw = ref<{ members: Raw; desk: Raw; lounge: Raw }>({ members: {}, desk: {}, lounge: {} })
@@ -50,6 +51,8 @@ export const useOfficeStore = defineStore('office', () => {
   const chiefRepos = ref<Record<string, string[]>>({})
   const chiefReports = ref<ChiefReport[]>([])
   const flows = ref<Flow[]>([])
+  /** 副局長在暫代局長職務（後端照這個決定要不要代理） */
+  const deputyOn = ref(false)
   /** 只有會影響 3D 場景的部分變了才重蓋（busy 文字之類的不算） */
   const flowsKey = computed(() => flows.value.map(f => f.id + f.stage + (f.sort.seen ? 1 : 0) + f.beats.map(x => x.id).join() + f.cards.filter(c => c.status === 'open').length + (f.dev?.tasks.map(t => t.status[0] + t.title).join() || '') + ':' + (f.deputyLog?.at(-1)?.at || '')).join('|'))
   const chiefMeta = ref<{ checkedAt?: string; nextAt?: string; running?: boolean; error?: string }>({})
@@ -210,6 +213,11 @@ export const useOfficeStore = defineStore('office', () => {
   const reopenProject = (id: string) => patchProject(id, p => { const { closedAt: _, ...rest } = p; return { ...rest, status: 'open' } })
   /** 任務牆按完成：照現在有多急算金幣，記下來，等同步時把 GitHub 也改成完成 */
   /** 科室綁 repo（一個 repo 只能屬於一個科室） */
+  /** 開始／停止副局長代理 */
+  async function setDeputy(on: boolean) {
+    deputyOn.value = on
+    try { await deputyRef?.set(plain({ on, updatedAt: new Date().toISOString() })) } catch { /* 寫不進去就只有畫面變 */ }
+  }
   async function saveChiefRepos(dept: string, repos: string[]) {
     if (!chiefRef) return '本機版才有科長。'
     const taken = Object.entries(chiefRepos.value).find(([d, l]) => d !== dept && l?.some(r => repos.includes(r)))
@@ -325,6 +333,8 @@ export const useOfficeStore = defineStore('office', () => {
           chiefReports.value = Array.isArray(v?.list) ? v.list : []
           chiefMeta.value = { checkedAt: v?.checkedAt, nextAt: v?.nextAt, running: !!v?.running, error: v?.error }
         }, () => {})
+        deputyRef = priv.doc('deputy')
+        deputyRef.onSnapshot(d => { deputyOn.value = !!(d.exists && d.data()?.on === true) }, () => {})
         priv.doc('flows').onSnapshot(d => { const v = d.exists ? d.data()?.list : null; flows.value = Array.isArray(v) ? v : [] }, () => {})
       }
     }
@@ -365,7 +375,7 @@ export const useOfficeStore = defineStore('office', () => {
     status, myKey, myId, hasSample, raw, reqs, secretItems, profileNames, guestPreview, lastSeen, muted, customDepts, hiddenDepts, deptList,
     lockDoc, lockLoaded, hasPin, isUnlocked, doorState, touch,
     projects, addProject, closeProject, reopenProject, requestGithub, completeStep,
-    chiefRepos, chiefReports, chiefMeta, saveChiefRepos, flows, flowsKey,
+    chiefRepos, chiefReports, chiefMeta, saveChiefRepos, flows, flowsKey, deputyOn, setDeputy,
     members, me, hostM, isHost, reqKey, myReq, visibleMsgs, unread, waitingCount, coinsEarned,
     memberName, toLabel, speaker, recentEvents, usedToday,
     saveMember, saveDesk, setItemStatus, addItem, sendMsg, sendEvent, saveReq, setReqStatus, sendRequest,

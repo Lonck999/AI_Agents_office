@@ -27,7 +27,7 @@ export function floorBoss(b: Build, g: THREE.Group) {
   const ceo = makeBunny('chat', 0, { fur: 0xfbf8f2, tie: true }); ceo.position.set(-12, .15, -9.9); g.add(ceo)
   b.deco(ceo, 'bob', 2, .2, () => {
     const ph = coupPhase()
-    if (ph === 'acting') { endCoup(); nav.toast('局長醒來了，副局長乖乖回座位') } // 睡著的局長點一下就叫醒
+    if (ph === 'acting') { endCoup(); void S.setDeputy(false); nav.toast('局長醒來了，副局長乖乖回座位，不再代理') } // 睡著的局長點一下就叫醒
     else if (ph === 'idle' && hostMine) nav.openMine()
   })
   // 副局長：坐在局長室門外、檔案室旁的小桌子，例行卡片（卡住要不要繼續、再修一輪、push 開 PR、出錯重試）由它代局長同意；

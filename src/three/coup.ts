@@ -10,7 +10,9 @@ type XZ = [number, number]
 const st = { phase: 'idle' as 'idle' | 'run' | 'acting', t0: 0, bonked: false, reset: false }
 export const coupPhase = () => st.phase
 export function startCoup() { if (st.phase === 'idle') { st.phase = 'run'; st.t0 = performance.now(); st.bonked = false } }
-export function endCoup() { st.phase = 'idle'; st.reset = true }
+export function endCoup() { if (st.phase !== 'idle') { st.phase = 'idle'; st.reset = true } }
+/** 打開畫面時已經在代理：不重演，直接是局長睡著、副局長坐在局長位子上 */
+export function actCoup() { if (st.phase === 'idle') st.phase = 'acting' }
 
 /** 這次蓋好的演員和道具（座標都是 2F 樓層 group 裡的） */
 export interface CoupCast {

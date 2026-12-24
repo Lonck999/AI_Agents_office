@@ -5,7 +5,7 @@ import { basename, join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { Flow, FlowsDoc, Project } from '../src/domain/types.ts'
 import { ROLE_DIR } from './dev.ts'
-import { createFlows, deputyAllows } from './flow.ts'
+import { createFlows, deputyAllows, suggestionOf } from './flow.ts'
 import { itemsOf, type Actions } from './telegram.ts'
 import { createWorkspace } from './workspace.ts'
 
@@ -13,7 +13,7 @@ const git = (...a: string[]) => execFileSync('git', a, { encoding: 'utf8', stdio
 const ID = ['-c', 'user.name=t', '-c', 'user.email=t@t']
 
 /** 第一版已經開 PR 的專案；AI、測試、GitHub 是假的，git 是真的 */
-async function shipped(deputy = false, prFails = 0) {
+async function shipped(deputy: boolean | (() => boolean) = false, prFails = 0) {
   const d = mkdtempSync(join(tmpdir(), 'office-flow-')), remote = join(d, 'remote.git'), seed = join(d, 'seed')
   git('init', '-q', '--bare', '-b', 'main', remote); git('clone', '-q', remote, seed)
   writeFileSync(join(seed, 'README.md'), 'hi'); git('-C', seed, 'add', '-A'); git('-C', seed, ...ID, 'commit', '-qm', 'init'); git('-C', seed, 'push', '-q', 'origin', 'main')
@@ -43,7 +43,7 @@ async function shipped(deputy = false, prFails = 0) {
   // 開副局長時 push 不用局長同意，等它自己 push 完
   const ship = async () => { await flows.approve(card('slices').id); if (deputy) await until(() => flow().stage === 'pr'); else await flows.approve(card('push').id) }
   await flows.approve('arch'); await ship()
-  return { d, remote, ws, flows, flow, card, ship, asks, code, prs, pm, setState: (s: string) => { state = s } }
+  return { d, remote, ws, flows, flow, card, ship, until, asks, code, prs, pm, setState: (s: string) => { state = s } }
 }
 
 describe('第一版做完之後', () => {
@@ -121,6 +121,43 @@ describe('副局長', () => {
     expect(f).toMatchObject({ error: 'GitHub 掛了', stage: 'pr-ask' }); expect(f.retrying).toBeFalsy()
     expect(itemsOf([f], [], {} as Actions).some(x => x.key === `err:${f.id}`)).toBe(true)
   }, 60000)
+  it('PM 的建議：取題目最後的「（建議：…）」', () => {
+    expect(suggestionOf('每次都會嗎？（建議：每次）')).toBe('每次')
+    expect(suggestionOf('A（像是 B）還是 C？（建議：A，因為（括號）也行）')).toBe('A，因為（括號）也行')
+    expect(suggestionOf('在哪一頁？')).toBe('')
+  })
+  it('修 bug：有建議的題目照建議回、沒建議的留給局長；SA 切法代同意；叫醒局長後不再代理', async () => {
+    let on = true
+    const o = await shipped(() => on)
+    o.setState('MERGED')
+    o.pm.push({ done: false, questions: ['每次都會嗎？（建議：每次）', '在哪一頁？'] }, { done: true, title: '日期差一天', brief: '重現：選 1 號' })
+    await (await o.flows.change('p1', 'bug', '日期錯')).done
+    const q = (t: string) => o.flow().cards.filter(c => c.text.startsWith(t)).at(-1)!
+    await o.until(() => q('每次').status === 'answered')
+    expect(q('每次')).toMatchObject({ status: 'answered', answer: '每次', by: 'deputy', deputy: true })
+    expect(q('在哪一頁')).toMatchObject({ status: 'open' })
+    const tg = itemsOf([o.flow()], [], {} as Actions)
+    expect(tg.some(x => x.key === `card:${q('每次').id}`)).toBe(false); expect(tg.some(x => x.key === `card:${q('在哪一頁').id}`)).toBe(true) // 只通知局長要答的
+    await o.flows.reply(q('在哪一頁').id, '記帳頁')
+    expect(o.asks.find(p => p.includes('的 PM。') && p.includes('答：每次'))).toBeTruthy()
+    await o.until(() => o.flow().stage === 'pr' && o.prs.length === 2) // 切法、push 都由副局長同意
+    expect(o.flow().cards.filter(c => c.action === 'slices').at(-1)).toMatchObject({ status: 'approved', by: 'deputy' })
+    const log = o.flow().deputyLog!.map(x => x.text).join('\n')
+    expect(log).toContain('採用 PM 的建議回答：每次都會嗎？ → 每次'); expect(log).toContain('同意 SA 的切法')
+
+    on = false // 叫醒局長
+    o.pm.push({ done: false, questions: ['要不要順便改格式？（建議：不用）'] })
+    await (await o.flows.change('p1', 'bug', '金額錯')).done
+    await new Promise(r => setTimeout(r, 50))
+    expect(q('要不要順便改格式')).toMatchObject({ status: 'open' }); expect(q('要不要順便改格式').deputy).toBeFalsy()
+  }, 60000)
+  it('加功能：PM 的建議不代答', async () => {
+    const o = await shipped(true)
+    o.setState('MERGED'); o.pm.push({ done: false, questions: ['誰會用？（建議：自己）'] })
+    await (await o.flows.change('p1', 'feature', '匯出 CSV')).done
+    await new Promise(r => setTimeout(r, 50))
+    expect(o.flow().cards.at(-1)).toMatchObject({ status: 'open' })
+  }, 60000)
   it('同一件工作卡住最多代同意 2 次，第 3 次交給局長；不清楚要局長回答的不代', () => {
     const base = { flowId: 'p1', dept: '工作', from: 'fe' as const, kind: 'approval' as const, text: '', at: '', round: 'r' }
     const done = (id: string) => ({ ...base, id, action: 'continue' as const, auto: 'b:t1', status: 'approved' as const, by: 'deputy' as const })
@@ -130,7 +167,9 @@ describe('副局長', () => {
     expect(deputyAllows([done('a'), done('b')], next)).toBe(false)
     expect(deputyAllows([done('a'), done('b')], { ...next, auto: 'b:t2' })).toBe(true) // 別件工作重新算
     expect(deputyAllows([], { ...next, auto: undefined })).toBe(false) // 問局長怎麼做的卡片沒有 auto
-    expect(deputyAllows([], { ...next, action: 'slices', auto: 'x' })).toBe(false) // 方向性的決定不代
+    expect(deputyAllows([], { ...next, action: 'slices', auto: undefined })).toBe(false) // 第一版、加功能的切法沒有 auto，不代
+    expect(deputyAllows([], { ...next, action: 'slices', auto: 'bug:1' })).toBe(true) // 修 bug 的切法代同意一次
+    expect(deputyAllows([{ ...done('a'), action: 'slices', auto: 'bug:1' }], { ...next, action: 'slices', auto: 'bug:1' })).toBe(false)
     expect(deputyAllows([], { ...next, action: 'review', auto: 'b' })).toBe(true)
     expect(deputyAllows([{ ...done('a'), action: 'review', auto: 'b' }], { ...next, action: 'review', auto: 'b' })).toBe(false)
   })

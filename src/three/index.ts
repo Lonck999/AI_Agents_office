@@ -6,7 +6,7 @@ import { createSound } from '../audio/sound'
 import { leaders, ui, type SheetType } from '../bridge'
 import type { DeskObj } from '../domain/types'
 import { animate } from './animate'
-import { coupPhase, startCoup, stepCoup } from './coup'
+import { actCoup, coupPhase, endCoup, startCoup, stepCoup } from './coup'
 import { stepActors } from './actors'
 import { Build, ground, type Nav, type Obj, type Store } from './build'
 import { floorBoss } from './floors/boss'
@@ -222,15 +222,17 @@ export function mountOffice({ stage, store: S }: { stage: HTMLElement; store: St
   addEventListener('resize', onResize)
 
   const stopWatch = watch(() => [S.members, S.reqs, S.doorState, S.visibleMsgs, S.isHost, S.profileNames, S.deptList, S.projects, S.chiefRepos, S.chiefReports, S.flowsKey], layout)
+  // 副局長代理的開關（後端存的）：別的分頁或重開後跟著同步
+  const stopDeputy = watch(() => S.deputyOn, on => { if (on) actCoup(); else endCoup() }, { immediate: true })
   layout()
   raf = requestAnimationFrame(tick)
 
   return {
     go, turn: d => { rig.yawT += d }, openDesk, cycleSound: () => snd.cycle(), close, toast, play: k => snd.play(k),
     openItem, openLounge, openBoard, openMine, openSend, openWall, openArchive, openChief, openMeeting, openSort, openRole, openTasks, openGuide, openGate, openFloor, setPreview, lockNow,
-    coup() { startCoup() },
+    coup() { startCoup(); void S.setDeputy(true) },
     dispose() {
-      cancelAnimationFrame(raf); clearTimeout(rt); stopWatch(); unbind(); snd.dispose()
+      cancelAnimationFrame(raf); clearTimeout(rt); stopWatch(); stopDeputy(); unbind(); snd.dispose()
       removeEventListener('resize', onResize)
       if (ui.onToast) ui.onToast = undefined
       clearWorld(); rig.dispose()

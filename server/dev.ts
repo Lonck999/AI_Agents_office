@@ -283,7 +283,7 @@ ${ch?.kind === 'bug' ? '- 一個 bug 就是一個小功能，不要為了它順�
     const { slices, tasks } = normalizeSlices(r.slices, r.hasUI !== false)
     const g = c.get(id)!
     c.beat(g, { actor: 'sa', kind: 'lounge' })
-    c.cards(g, 'sa', [`「${f.project}」${ch ? `這次的「${ch.title}」` : ''}切成 ${slices.length} 個小功能，會照順序一個做完、測過再做下一個：\n${slicesText(slices)}\n\n這樣切可以嗎？`], 'approval', { action: 'slices' })
+    c.cards(g, 'sa', [`「${f.project}」${ch ? `這次的「${ch.title}」` : ''}切成 ${slices.length} 個小功能，會照順序一個做完、測過再做下一個：\n${slicesText(slices)}\n\n這樣切可以嗎？`], 'approval', { action: 'slices', auto: ch?.kind === 'bug' && !feedback ? `bug:${ch.n}` : undefined }) // 修 bug 的切法副局長可以代同意
     c.save({ ...g, busy: undefined, dev: { ...g.dev!, slices, slice: slices[0].id, tasks, design: tasks.some(t => t.role === 'design') ? 'todo' : 'approved' } })
   }
   /** 局長同意切法：分工作，設計和訂規格同時開始 */
