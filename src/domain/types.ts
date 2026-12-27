@@ -52,7 +52,7 @@ export interface ChiefReport {
   sha: string // 科長看的那一版（PR 最新的 commit）
   state: ChiefState
   /** AI 看完的結論：ok = 完全沒問題 */
-  verdict?: { ok: boolean; summary: string; issues: ChiefIssue[]; truncated?: boolean }
+  verdict?: { ok: boolean; summary: string; issues: ChiefIssue[]; truncated?: boolean; /** 這次除了 diff 還看了什麼（規則檔、相關程式碼） */ context?: string[] }
   /** 擋住合併的原因（衝突、CI、草稿…） */
   reasons?: string[]
   ci?: 'pass' | 'fail' | 'pending' | 'none'

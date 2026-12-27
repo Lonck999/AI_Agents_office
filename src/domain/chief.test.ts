@@ -61,3 +61,26 @@ describe('skipGenerated', () => {
     expect(r.diff).toContain('App.vue'); expect(r.diff).toContain('README.md'); expect(r.diff).not.toContain('package-lock')
   })
 })
+
+describe('diff 以外的上下文', () => {
+  it('找出 diff 裡被改到的函式、型別名稱', async () => {
+    const { changedSymbols } = await import('./chief')
+    const diff = [
+      'diff --git a/server/todo.ts b/server/todo.ts', '--- a/server/todo.ts', '+++ b/server/todo.ts',
+      '@@ -10,6 +10,7 @@ export function listTodos(db: Db) {',
+      '-export async function saveTodo(t: Todo) {', '+export async function saveTodo(t: Todo, user: string) {',
+      '+const toTitle = (s: string): string => s.trim()', '+export interface TodoInput { title: string }',
+      '+  return get(x)', ' unchanged function notMe() {}',
+      '--- a/x.py', '+++ b/x.py', '+def load_items(path):', '+class Store:',
+    ].join('\n')
+    expect(changedSymbols(diff)).toEqual(['listTodos', 'saveTodo', 'toTitle', 'TodoInput', 'load_items', 'Store'])
+    expect(changedSymbols(diff, 2)).toEqual(['listTodos', 'saveTodo'])
+  })
+  it('相關程式碼整理成一段，超過上限就停', async () => {
+    const { relatedText } = await import('./chief')
+    const a = 'web/a.ts-1-x\nweb/a.ts:2:saveTodo(t)\n--\nweb/b.ts:9:saveTodo(u)'
+    const r = relatedText([{ symbol: 'saveTodo', out: a }, { symbol: 'empty', out: '' }, { symbol: 'big', out: 'z.ts:1:' + 'y'.repeat(5000) }], 200)
+    expect(r.used).toEqual(['saveTodo']); expect(r.count).toBe(2); expect(r.cut).toBe(true)
+    expect(r.text).toContain('### saveTodo'); expect(r.text).not.toContain('big')
+  })
+})

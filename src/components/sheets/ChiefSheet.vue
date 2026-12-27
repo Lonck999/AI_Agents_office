@@ -95,6 +95,7 @@ onMounted(loadRepos)
           <template v-if="r.step">・合併後會把「{{ r.step.project }} - {{ r.step.title }}」標成完成</template>
           <template v-if="r.reviewedAt">・{{ fmt(r.reviewedAt) }} 看的</template>
         </p>
+        <p v-if="r.verdict?.context?.length" class="ro small">除了 diff 還看了：{{ r.verdict.context.join('；') }}</p>
         <p v-if="r.note" class="ro small">{{ r.note }}</p>
         <p v-if="r.state === 'request'" class="ro small">同意後用 merge commit 合併到 {{ r.base }}，保留分支並改名為 {{ mergedBranchName(r.branch) }}。</p>
         <div class="acts">

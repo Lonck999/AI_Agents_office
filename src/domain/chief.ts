@@ -28,6 +28,49 @@ export function skipGenerated(diff: string): { diff: string; skipped: string[] }
   return { diff: kept.join(''), skipped }
 }
 
+/** 科長要讀的專案規則檔（有就附上） */
+export const RULE_FILES = ['CLAUDE.md', 'AGENTS.md', 'docs/review-rules.md']
+
+// 宣告的寫法：function、const 箭頭函式、class、export 的型別，以及 Python、Go
+const DECL = [
+  /\bfunction\s*\*?\s*([A-Za-z_$][\w$]*)\s*[<(]/g,
+  /\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::[^=]+)?=\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*(?::[^=]+)?=>/g,
+  /\bclass\s+([A-Za-z_$][\w$]*)/g,
+  /\bexport\s+(?:declare\s+)?(?:interface|type|enum|const|let)\s+([A-Za-z_$][\w$]*)/g,
+  /^\s*(?:async\s+)?def\s+([A-Za-z_]\w*)\s*\(/g,
+  /^\s*func\s+(?:\([^)]*\)\s*)?([A-Za-z_]\w*)\s*\(/g,
+]
+/** 太常見、搜了只會撈到一堆無關結果的名字 */
+const COMMON = new Set(['get', 'set', 'run', 'main', 'init', 'index', 'default', 'data', 'props', 'emit', 'setup', 'render', 'handler', 'test', 'it', 'describe', 'readFile', 'writeFile', 'fetch', 'then', 'catch', 'log', 'map', 'filter', 'reduce', 'push', 'join', 'split'])
+
+/** diff 裡被改到（新增、修改、刪掉）的函式、類別、型別名稱，照出現順序，最多 max 個 */
+export function changedSymbols(diff: string, max = 12): string[] {
+  const out: string[] = []
+  const add = (s: string) => { if (s.length >= 3 && !COMMON.has(s) && !out.includes(s)) out.push(s) }
+  for (const raw of diff.split('\n')) {
+    let text: string | null = null
+    if ((raw.startsWith('+') && !raw.startsWith('+++')) || (raw.startsWith('-') && !raw.startsWith('---'))) text = raw.slice(1)
+    else if (raw.startsWith('@@')) text = raw.replace(/^@@[^@]*@@\s?/, '') // hunk 標頭後面那段是所在的函式
+    if (!text) continue
+    for (const re of DECL) for (const m of text.matchAll(re)) add(m[1])
+  }
+  return out.slice(0, max)
+}
+
+/** git grep 找到的用法，整理成給科長看的一段文字；超過 cap 個字就不再附 */
+export function relatedText(hits: { symbol: string; out: string }[], cap = 24_000) {
+  let text = '', used: string[] = [], count = 0, cut = false
+  for (const h of hits) {
+    const body = h.out.trim()
+    if (!body) continue
+    const block = `### ${h.symbol}\n${body.length > 3000 ? body.slice(0, 3000) + '\n…（太多，後面沒附）' : body}\n\n`
+    if (text.length + block.length > cap) { cut = true; break }
+    text += block; used.push(h.symbol)
+    count += body.split('\n').filter(l => /^[^\s:-][^:]*:\d+:/.test(l)).length
+  }
+  return { text: text.trim(), used, count, cut }
+}
+
 export function diffLines(diff: string) {
   const files = new Map<string, Set<number>>()
   let cur: Set<number> | null = null, line = 0
