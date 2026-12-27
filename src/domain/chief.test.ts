@@ -84,3 +84,20 @@ describe('diff 以外的上下文', () => {
     expect(r.text).toContain('### saveTodo'); expect(r.text).not.toContain('big')
   })
 })
+
+describe('重複出現的意見', () => {
+  it('同一類在不同 PR 出現 3 次才問；同一個 PR 改好幾輪只算一次；other 不算', async () => {
+    const { tallyPatterns, parseReview } = await import('./chief')
+    const iss = (kind: string, body = '沒處理錯誤') => ({ path: 'a.ts', body, kind })
+    let list = tallyPatterns([], { repo: 'o/r', dept: '工作', number: 1, issues: [iss('error'), iss('other')] }, 't1').list
+    list = tallyPatterns(list, { repo: 'o/r', dept: '工作', number: 1, issues: [iss('error')] }, 't2').list
+    expect(list).toHaveLength(1); expect(list[0].prs).toEqual([1])
+    list = tallyPatterns(list, { repo: 'o/r', dept: '工作', number: 2, issues: [iss('error')] }, 't3').list
+    const r = tallyPatterns(list, { repo: 'o/r', dept: '工作', number: 3, issues: [iss('error', '第三次')] }, 't4')
+    expect(r.due.map(p => p.kind)).toEqual(['error']); expect(r.list[0].status).toBe('asked'); expect(r.list[0].samples.at(-1)!.body).toBe('第三次')
+    const again = tallyPatterns(r.list, { repo: 'o/r', dept: '工作', number: 4, issues: [iss('error')] }, 't5')
+    expect(again.due).toEqual([]); expect(again.list[0].prs).toHaveLength(4)
+    expect(tallyPatterns([], { repo: 'x/y', dept: '工作', number: 1, issues: [iss('error')] }, 't').list[0].repo).toBe('x/y')
+    expect(parseReview('{"ok":false,"summary":"s","issues":[{"path":"a","body":"b","kind":"error"},{"path":"a","body":"c","kind":"亂寫"}]}').issues.map(i => i.kind)).toEqual(['error', undefined])
+  })
+})

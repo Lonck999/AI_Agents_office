@@ -249,6 +249,7 @@ ${f.change.brief}
 - 你能用的指令只有：npm install／ci／test／run build／run test／run lint、npx vitest、npx tsc、git status／diff／log，要刪檔用 git rm（不能用 rm）。網路只通 npm。不能用 cd，要在子資料夾跑就用 --prefix，例如 npm test --prefix ${ROLE_DIR[role]}。
 - 你只負責 ${ROLE_DIR[role]}/ 這個資料夾（docs/ 可以加說明）。不要改別人的資料夾，缺東西就在回報裡寫出來。
 - 規格在 docs/spec.md，一定要照規格做；設計稿在 docs/design/（有的話）。
+- 專案有 docs/review-rules.md（科長整理的審查規則）就先讀，照著做。
 - 工作或意見不清楚、互相矛盾（例如跟規格、設計稿或另一份指示對不起來），或不是改你資料夾的檔案能做到的（例如要你提供別的東西），不要硬做、不要猜，馬上停下來問給你工作的人：最後一行改成只輸出 {"ask": "你的問題：哪裡不清楚、哪兩處矛盾、你打算怎麼做"}。
 - 回覆用台灣繁體中文。最後一行只輸出 JSON：{"tests": "pass" 或 "fail" 或 "none", "summary": "一句話說你做了什麼"}`
   }

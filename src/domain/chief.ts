@@ -1,5 +1,5 @@
 // 科長的規則（純函式，前後端共用）：讀 PR 說明裡的步驟、解析 AI 的 review、判斷能不能請求合併
-import type { ChiefIssue, ChiefReport } from './types'
+import type { ChiefIssue, ChiefPattern, ChiefReport } from './types'
 
 /** 合併後分支改的名字 */
 export const mergedBranchName = (branch: string) => `(已合併)${branch}`
@@ -90,6 +90,32 @@ export function diffLines(diff: string) {
   return files
 }
 
+/** 科長意見的分類（other 不拿來找重複） */
+export const ISSUE_KINDS: Record<string, string> = {
+  bug: '程式錯誤', spec: '不符規格', rule: '違反專案規則', caller: '改了沒跟著改其他地方', error: '錯誤處理',
+  security: '資安', data: '資料遺失或錯亂', perf: '效能', test: '缺測試', other: '其他',
+}
+/** 同一類意見出現在幾個 PR 就問局長要不要寫成規則 */
+export const PATTERN_AT = 3
+const MAX_SAMPLES = 6
+
+/** 把這次 review 的意見算進「重複出現的意見」；回傳新的清單和這次剛到門檻、要問局長的 */
+export function tallyPatterns(list: ChiefPattern[], r: { repo: string; dept: string; number: number; issues: ChiefIssue[] }, at: string) {
+  const out = list.map(p => ({ ...p })), due: ChiefPattern[] = []
+  const kinds = [...new Set(r.issues.map(i => i.kind || 'other'))].filter(k => k !== 'other' && ISSUE_KINDS[k])
+  for (const kind of kinds) {
+    let p = out.find(x => x.repo === r.repo && x.kind === kind)
+    if (!p) { p = { repo: r.repo, dept: r.dept, kind, prs: [], samples: [], updatedAt: at }; out.push(p) }
+    if (p.prs.includes(r.number)) continue
+    p.prs = [...p.prs, r.number]
+    const body = r.issues.find(i => (i.kind || 'other') === kind)!.body
+    p.samples = [...p.samples, { pr: r.number, body: body.slice(0, 500) }].slice(-MAX_SAMPLES)
+    p.updatedAt = at
+    if (!p.status && p.prs.length >= PATTERN_AT) { p.status = 'asked'; due.push(p) }
+  }
+  return { list: out, due }
+}
+
 /** 解析 AI 回的 review（要求是 JSON，但 AI 常常會多包一層文字或 ```） */
 export function parseReview(text: string): { ok: boolean; summary: string; issues: ChiefIssue[] } {
   const s = text.indexOf('{'), e = text.lastIndexOf('}')
@@ -98,7 +124,7 @@ export function parseReview(text: string): { ok: boolean; summary: string; issue
   try { j = JSON.parse(text.slice(s, e + 1)) } catch { throw new Error('AI 的回覆不是約定的格式') }
   const issues: ChiefIssue[] = (Array.isArray(j.issues) ? j.issues : [])
     .filter((x: any) => x && typeof x.body === 'string' && x.body.trim())
-    .map((x: any) => ({ path: String(x.path || ''), ...(Number.isInteger(x.line) && x.line > 0 && { line: x.line }), body: String(x.body).trim() }))
+    .map((x: any) => ({ path: String(x.path || ''), ...(Number.isInteger(x.line) && x.line > 0 && { line: x.line }), body: String(x.body).trim(), ...(typeof x.kind === 'string' && ISSUE_KINDS[x.kind] && { kind: x.kind }) }))
   const summary = String(j.summary || '').trim()
   if (!summary) throw new Error('AI 沒有寫報告內容')
   // 有任何問題就不算「完全沒問題」
