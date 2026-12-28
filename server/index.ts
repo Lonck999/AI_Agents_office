@@ -10,6 +10,7 @@ import { createConfig, KEY_PROVIDERS, publicConfig, type KeyProvider, type Provi
 import * as ai from './ai.ts'
 import * as github from './github.ts'
 import { createChief } from './chief.ts'
+import { createVerify } from './verify.ts'
 import { createFlows } from './flow.ts'
 import { createWorkspace } from './workspace.ts'
 import { createApi, createTelegram, readSettings } from './telegram.ts'
@@ -187,6 +188,7 @@ const chief = createChief({
   syncGithub,
   login: async () => (myLogin ||= (await github.status()).login),
   onIssues: r => { void flows.prIssues(r) }, // 自己開的 PR 被退：交回開發流程修
+  verify: createVerify(DATA), // 沒設 CI 的 repo：科長自己在沙盒跑測試才請求合併（#16）
 })
 
 const floors = () => (store.get(PRIV, 'floors') as { depts?: string[]; hidden?: string[] }) || {}

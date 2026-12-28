@@ -43,6 +43,11 @@ describe('科長', () => {
     expect(gateOf(ok, { ...good, ci: 'pending' }).state).toBe('blocked')
     expect(gateOf({ verdict: { ...ok.verdict, truncated: true } }, good).state).toBe('blocked')
     expect(gateOf({}, good).state).toBe('reviewing')
+    // #16 沒設 CI：科長要自己跑過測試才請求合併
+    expect(gateOf(ok, { ...good, ci: 'none', local: null }).reasons).toEqual(['沒設 CI，科長還沒自己跑過測試'])
+    expect(gateOf(ok, { ...good, ci: 'none', local: { ok: false } }).reasons[0]).toMatch(/自己跑測試沒過/)
+    expect(gateOf(ok, { ...good, ci: 'none', local: { ok: false, broken: true } }).reasons[0]).toMatch(/跑不起來/)
+    expect(gateOf(ok, { ...good, ci: 'none', local: { ok: true } }).state).toBe('request')
   })
   it('各科室待處理件數', () => {
     const r = (dept: string, state: ChiefReport['state']) => ({ dept, state }) as ChiefReport

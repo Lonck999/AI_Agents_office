@@ -2,7 +2,7 @@
 // 會議室：SA 規劃的架構（給局長看圖）＋ 局務會議的紀錄（定下來的規則）
 import { computed } from 'vue'
 import { DECISIONS } from '../../domain/decisions'
-import { STAGE_TEXT } from '../../domain/flow'
+import { stageText } from '../../domain/flow'
 import { useOfficeStore } from '../../stores/office'
 import { useOffice } from '../../composables/useOffice'
 import MermaidView from '../MermaidView.vue'
@@ -19,7 +19,7 @@ const plans = computed(() => store.flows.filter(f => f.sa.plan).sort((a, b) => (
   <template v-if="plans.length">
     <h4>專案架構</h4>
     <section v-for="f in plans" :key="f.id" class="plan">
-      <h4>「{{ f.project }}」<span class="when">{{ f.dept }}科・第 {{ f.sa.rev }} 版・{{ STAGE_TEXT[f.stage] }}</span></h4>
+      <h4>「{{ f.project }}」<span class="when">{{ f.dept }}科・第 {{ f.sa.rev }} 版・{{ stageText(f, store.chiefReports) }}</span></h4>
       <p v-if="f.stage === 'review'" class="ro">看完到 1F 交流區的卡片按「同意」，或回覆要改的地方。
         <button class="btn link-plain" type="button" @click="office.close(); office.go('tea'); office.openLounge()">去交流區</button></p>
       <h5>技術棧</h5>

@@ -155,3 +155,14 @@ describe('重複出現的意見', () => {
     it0.onReply!('讀檔都要包 try'); expect(act.writeRule).toHaveBeenLastCalledWith('o/r', 'error', '讀檔都要包 try')
   })
 })
+
+describe('請求合併的卡片附上科長自己跑測試的證據（#16）', () => {
+  it('同一版跑過才附；commit、資料夾、結果、輸出最後幾行', async () => {
+    const { testedLine } = await import('./telegram.ts')
+    const r = { sha: 'abcdef1234', tested: { sha: 'abcdef1234', ok: true, out: 'a\nb\n✓ 12 tests passed', dirs: ['server', 'web'], at: '' } } as never
+    const line = testedLine(r)
+    expect(line).toContain('（abcdef1，server、web）：全部通過')
+    expect(line).toContain('✓ 12 tests passed')
+    expect(testedLine({ sha: 'zzz', tested: { sha: 'abcdef1234', ok: true, out: '', dirs: [], at: '' } } as never)).toBe('')
+  })
+})

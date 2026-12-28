@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { denyRead } from './coder.ts'
-import { run } from './run.ts'
+import { runGroup } from './run.ts'
 
 export interface VerifyResult {
   ok: boolean
@@ -47,7 +47,7 @@ export function createVerify(dataDir: string): Verify {
     const tmp = join(tmpdir(), 'office-verify'); mkdirSync(tmp, { recursive: true })
     const file = join(conf, 'srt.json')
     writeFileSync(file, JSON.stringify(verifySettings(dataDir, dir, tmp)))
-    const srt = (cmd: string, minutes = MINUTES) => run(process.execPath, [SRT, '-s', file, '-c', cmd], {
+    const srt = (cmd: string, minutes = MINUTES) => runGroup(process.execPath, [SRT, '-s', file, '-c', cmd], {
       cwd: join(dir, sub), timeout: minutes * 60e3, env: { ...NO_SECRETS, CI: '1', TMPDIR: tmp, npm_config_cache: join(tmp, 'npm') },
     })
     try {

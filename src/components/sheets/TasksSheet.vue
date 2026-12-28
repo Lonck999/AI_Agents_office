@@ -2,7 +2,7 @@
 // 任務牆（點電視上方的招牌）：這個科所有案子的現況，和每個角色手上的任務
 import { computed, reactive, ref } from 'vue'
 import { api } from '../../runtime/api'
-import { DEV_STATUS, ROLE_NAME, STAGE_TEXT } from '../../domain/flow'
+import { DEV_STATUS, ROLE_NAME, stageText } from '../../domain/flow'
 import type { Flow } from '../../domain/types'
 import { useOfficeStore } from '../../stores/office'
 import { useOffice } from '../../composables/useOffice'
@@ -38,7 +38,7 @@ async function send(id: string) {
   <h3 id="sheetTitle">{{ dept }}科 任務牆</h3>
   <p v-if="!flows.length" class="hint">這個科還沒有案子。到 1F 佈告欄發一個新專案，PM 和 SA 會接手。</p>
   <section v-for="f in flows" :key="f.id" class="wall-flow">
-    <h4>「{{ f.project }}」<span class="when">{{ STAGE_TEXT[f.stage] }}<template v-if="f.dev">・{{ progress(f.dev) }}</template></span></h4>
+    <h4>「{{ f.project }}」<span class="when">{{ stageText(f, store.chiefReports) }}<template v-if="f.dev">・{{ progress(f.dev) }}</template></span></h4>
     <p v-if="f.busy" class="hint">{{ f.busy }}</p>
     <p v-if="f.error" class="note">{{ f.error }}</p>
     <p v-if="f.change" class="hint">這次：{{ f.change.kind === 'bug' ? '修 bug' : '加功能' }}「{{ f.change.title || f.change.text }}」</p>

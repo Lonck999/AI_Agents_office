@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { reviewPrompt } from './chief.ts'
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { reviewPrompt, testDirs } from './chief.ts'
 
 describe('科長審 PR 的提示', () => {
   const pr = { number: 1, title: 't', headRefName: 'a', baseRefName: 'main', author: null, body: '做月報' }
@@ -27,4 +30,20 @@ describe('科長審 PR 的提示', () => {
     const p = reviewPrompt('工作', 'o/r', pr, 'DIFF', false, '', [], { rules: [{ path: 'CLAUDE.md', text: 'r'.repeat(30_000) }] })
     expect(p).toContain('太長，只附前面'); expect(p.length).toBeLessThan(23_000)
   })
+})
+
+describe('testDirs：沒設 CI 時要跑測試的資料夾（#16）', () => {
+  const mk = (files: Record<string, string>) => {
+    const d = mkdtempSync(join(tmpdir(), 'td-'))
+    for (const [p, t] of Object.entries(files)) { mkdirSync(join(d, dirname(p)), { recursive: true }); writeFileSync(join(d, p), t) }
+    return d
+  }
+  const pkg = (test?: string) => JSON.stringify({ scripts: test ? { test } : {} })
+  it('根目錄有測試就只跑根目錄', () => {
+    expect(testDirs(mk({ 'package.json': pkg('vitest run'), 'web/package.json': pkg('vitest run') }))).toEqual(['.'])
+  })
+  it('根目錄沒有，就找第一層有測試的資料夾', () => {
+    expect(testDirs(mk({ 'package.json': pkg(), 'server/package.json': pkg('node --test'), 'web/package.json': pkg('vitest run'), 'docs/a.md': 'x', 'db/package.json': pkg('echo "Error: no test specified" && exit 1') }))).toEqual(['server', 'web'])
+  })
+  it('都沒有就回空陣列', () => { expect(testDirs(mk({ 'README.md': 'x' }))).toEqual([]) })
 })

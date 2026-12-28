@@ -6,7 +6,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { parseEnv } from 'node:util'
-import { ROLE_NAME, STAGE_TEXT } from '../src/domain/flow.ts'
+import { ROLE_NAME, STAGE_TEXT, stageText } from '../src/domain/flow.ts'
 import { ISSUE_KINDS } from '../src/domain/chief.ts'
 import type { ChiefPattern, ChiefReport, Flow } from '../src/domain/types.ts'
 
@@ -66,6 +66,14 @@ export interface Item {
 }
 const OK_TEXT: Record<string, string> = { slices: '同意這樣切', design: '同意設計', continue: '繼續', review: '再修一輪', push: '同意 push 並開 PR', qa: '通過' }
 
+/** 沒設 CI 時科長自己跑測試的證據：哪個 commit、結果、輸出最後幾行（#16） */
+export function testedLine(r: ChiefReport) {
+  const t = r.tested
+  if (!t || t.sha !== r.sha) return ''
+  const tail = t.out.trim().split('\n').slice(-6).join('\n')
+  return `\n\n🧪 沒設 CI，科長自己跑了測試（${t.sha.slice(0, 7)}${t.dirs.length ? '，' + t.dirs.join('、') : ''}）：${t.ok ? '全部通過' : '沒過'}\n${tail}`
+}
+
 export function itemsOf(flows: Flow[], reports: ChiefReport[], a: Actions, patterns: ChiefPattern[] = []): Item[] {
   const out: Item[] = []
   for (const f of flows) {
@@ -107,9 +115,9 @@ export function itemsOf(flows: Flow[], reports: ChiefReport[], a: Actions, patte
     const head = `【${r.repo} #${r.number}】${r.title}\n`
     if (r.state === 'request') out.push({
       key: `merge:${r.id}@${r.sha}`, ok: '同意合併', onOk: async () => { const x = await a.merge(r.id, r.sha); return `${r.repo} #${r.number} 合併好了。${x.note || ''}` },
-      text: `${head}${r.dept}科長看完了，請求合併到 ${r.base}：\n${r.verdict?.summary || ''}\n\n${r.url}`,
+      text: `${head}${r.dept}科長看完了，請求合併到 ${r.base}：\n${r.verdict?.summary || ''}${testedLine(r)}\n\n${r.url}`,
     })
-    else if (r.state === 'blocked' && r.ci !== 'pending') out.push({ key: `blocked:${r.id}@${r.sha}:${r.reasons?.join()}`, info: true, text: `${head}⛔ 現在不能合併：${r.reasons?.join('、') || '原因不明'}\n${r.url}` })
+    else if (r.state === 'blocked' && r.ci !== 'pending') out.push({ key: `blocked:${r.id}@${r.sha}:${r.reasons?.join()}`, info: true, text: `${head}⛔ 現在不能合併：${r.reasons?.join('、') || '原因不明'}${r.tested && !r.tested.ok ? testedLine(r) : ''}\n${r.url}` })
     else if (r.state === 'error') out.push({ key: `rerr:${r.id}@${r.sha}`, info: true, text: `${head}⚠️ ${r.note || '科長 review 失敗'}` })
   }
   for (const p of patterns.filter(x => x.status === 'asked')) {
@@ -207,10 +215,10 @@ export function createTelegram(d: TgDeps) {
     try { return await r || `#${target} 收到。` } finally { void sync() }
   }
   function status() {
-    const fs = d.flows(), wait = items().filter(x => st.nums[x.key])
+    const fs = d.flows(), reps = d.reports(), wait = items().filter(x => st.nums[x.key])
     return (fs.map(f => {
       const sl = f.dev?.slices || [], n = sl.filter(s => s.status === 'done').length, doing = f.stage === 'dev' && sl.find(s => s.id === f.dev!.slice)
-      return `【${f.project}】${STAGE_TEXT[f.stage]}${sl.length ? `，小功能 ${n}/${sl.length}` : ''}${doing ? `，正在做「${doing.title}」` : ''}${f.busy ? `\n　${f.busy}` : ''}${f.error ? `\n　⚠️ ${f.error}` : ''}`
+      return `【${f.project}】${stageText(f, reps)}${sl.length ? `，小功能 ${n}/${sl.length}` : ''}${doing ? `，正在做「${doing.title}」` : ''}${f.busy ? `\n　${f.busy}` : ''}${f.error ? `\n　⚠️ ${f.error}` : ''}`
     }).join('\n') || '現在沒有專案。') + `\n\n${wait.length ? '在等你：\n\n' + wait.map(x => full(x, st.nums[x.key])).join('\n\n') : '沒有事在等你。'}`
   }
   /** 每晚送一次副局長摘要；沒事就不送 */
