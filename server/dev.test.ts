@@ -5,7 +5,7 @@ import { basename, join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { Beat, ChiefReport, Flow, FlowCard, Project } from '../src/domain/types.ts'
 import type { CodeResult } from './coder.ts'
-import { createDev, createSlots, lastJSON, normalizeSlices, parsePlan, qaPassed, ROLE_DIR, slicesText, splitIssues } from './dev.ts'
+import { createDev, createSlots, firstN, keepFirst, lastJSON, normalizeSlices, sliceEstimate, parsePlan, qaPassed, ROLE_DIR, slicesText, splitIssues } from './dev.ts'
 import { createWorkspace } from './workspace.ts'
 
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
@@ -40,7 +40,8 @@ describe('第 2 階段的小工具', () => {
   })
   it('切壞了直接報錯，不默默丟掉', () => {
     expect(() => normalizeSlices([], true)).toThrow('沒有切出')
-    expect(() => normalizeSlices(Array.from({ length: 9 }, () => raw('a', ['be'])), true)).toThrow('超過上限')
+    expect(normalizeSlices(Array.from({ length: 12 }, () => raw('a', ['be'])), true).slices).toHaveLength(12) // 不再限 8 個（2026-12-28）
+    expect(() => normalizeSlices(Array.from({ length: 31 }, () => raw('a', ['be'])), true)).toThrow('超過上限')
     expect(() => normalizeSlices([raw('a', ['be'], [2]), raw('b', ['be'], [1])], true)).toThrow('互相等')
     expect(() => normalizeSlices([raw('a', ['be'], [7])], true)).toThrow('不存在')
     expect(() => normalizeSlices([raw('a', [])], true)).toThrow('沒有分工')
@@ -354,5 +355,36 @@ describe('開工前審規格、小專案不分資料庫、卡住自動繼續（2
     await b.dev.start('p1'); await b.dev.approveSlices('p1')
     for (let i = 0; i < 100 && !b.flow().cards.some(c => c.action === 'continue'); i++) await sleep(20)
     expect(b.flow().cards.filter(c => c.action === 'continue').length).toBe(1)
+  }, 30000)
+})
+
+describe('小功能不限 8 個：切法卡片附預估，局長可以先做前幾個（2026-12-28）', () => {
+  const raw = (title: string, roles: string[], blockedBy: unknown[] = []) => ({ title, accept: ['看得到'], blockedBy, tasks: roles.map(role => ({ role, title: title + role })) })
+  it('預估幾個小功能、幾次瀏覽器測試；超過 3 個才提示可以分批', () => {
+    const a = normalizeSlices([raw('甲', ['be', 'fe']), raw('乙', ['be'])], true)
+    expect(sliceEstimate(a.slices, a.tasks)).toBe('預估：共 2 個小功能，其中 1 個有畫面，要做 1 次瀏覽器測試。')
+    const b = normalizeSlices(['一', '二', '三', '四'].map(t => raw(t, ['be'])), false)
+    expect(sliceEstimate(b.slices, b.tasks)).toContain('都沒有畫面'); expect(sliceEstimate(b.slices, b.tasks)).toContain('先做前 3 個')
+  })
+  it('「先做前 N 個」：只留前 N 個和它們的工作，剩下的記起來；留下的沒畫面就不用設計', () => {
+    const { slices, tasks } = normalizeSlices([raw('甲', ['be']), raw('乙', ['be', 'fe'], [1]), raw('丙', ['fe'], [2])], true)
+    const k = keepFirst(slices, tasks, 1)
+    expect(k.slices.map(x => x.title)).toEqual(['甲'])
+    expect(k.later).toEqual(['乙', '丙'])
+    expect(k.tasks.map(t => t.role)).toEqual(['be'])
+    expect(keepFirst(slices, tasks, 2).tasks.some(t => t.role === 'design')).toBe(true)
+    expect(keepFirst(slices, tasks, 9).later).toEqual([])
+    expect(() => keepFirst(slices, tasks, 0)).toThrow('正整數')
+  })
+  it('看得懂局長的回覆', () => {
+    expect(firstN('先做前 3 個')).toBe(3); expect(firstN('好，先做前5個就好')).toBe(5); expect(firstN('第 3 個再切細')).toBeNull()
+  })
+  it('整段：回「先做前 1 個」只做第 1 個，PR 說明列出之後再做的', async () => {
+    const { dev, flow } = office()
+    await dev.start('p1')
+    expect(flow().cards.find(c => c.action === 'slices')!.text).toContain('預估：共 3 個小功能')
+    await dev.keepSlices('p1', 1)
+    expect(flow().dev!.slices!.map(x => x.title)).toEqual(['記一筆'])
+    expect(flow().dev!.later).toEqual(['月報', '匯出'])
   }, 30000)
 })
