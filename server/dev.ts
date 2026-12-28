@@ -9,7 +9,7 @@
 //   - 有畫面的小功能合起來、測試過了之後，測試員照驗收條件寫瀏覽器測試步驟；遙控用的 Claude Code 照著點，結果交回來
 //     （AI 辦公室的沙盒裡開不了瀏覽器，所以瀏覽器那一步不在這裡跑）；沒過就交給負責的人修，最多 3 輪
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { cpSync, existsSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { designChoices, ROLE_NAME } from '../src/domain/flow.ts'
 import type { Beat, ChiefIssue, ChiefReport, DevRole, DevSlice, DevTask, Flow, FlowCard, FlowRole, Project, QaPlan } from '../src/domain/types.ts'
@@ -120,7 +120,8 @@ export function qaCardText(title: string, full: string, branch: string, plan: Qa
 export const qaPassed = (text: string) => /^\s*(全部)?(通過|pass(ed)?)/i.test(text) && !/沒過|不通過|失敗/.test(text)
 
 /** 設計規範（2026-12-28）：先定主題和規則再畫畫面，整個專案才統一 */
-const DESIGN_SYSTEM_NEW = `1. DESIGN.md（設計規範）：
+const DESIGN_SYSTEM_NEW = `0. 先查 design-ref/ui-ux-pro-max/ 的設計資料庫（用 Grep，說明見 SOURCE.md）：products.csv 找最像的產品類型 → ui-reasoning.csv 看這類產品的決策規則和反模式 → styles.csv、colors.csv、typography.csv 挑風格、配色、字體氣質。查到的是起點，要照需求調整；DESIGN.md 最後寫一節「## 參考」，寫查了哪幾列、採用和沒採用什麼
+1. DESIGN.md（設計規範）：
    - 主題：一句話講這個產品給人的感覺、3 個關鍵字，照需求文件的使用者和用途挑（不要預設成灰白後台風）
    - 顏色：主色、強調色最多各一個，加上中性色階（背景、表面、邊框、文字主次）和語意色（成功、警告、錯誤）；寫清楚強調色只用在哪裡；文字和背景的對比要夠（WCAG AA）
    - 字體：字體堆疊（系統字或一般電腦都有的字，不要連外部字型）、最多 5 級字級和行高
@@ -128,11 +129,22 @@ const DESIGN_SYSTEM_NEW = `1. DESIGN.md（設計規範）：
    - 元件規則：按鈕（主要、次要、危險）、輸入框、卡片、清單列、提示訊息、空狀態、對話框，各自的樣子和 hover、focus、disabled、載入中
    - 版面和 RWD：手機優先（mobile-first），斷點：手機 <640px、平板 640～1023px、桌機 ≥1024px；每種寬度的排法（欄數、導覽列怎麼收、表格在手機怎麼顯示）、內容最大寬度；按得到的東西至少 44×44px；輸入框字級至少 16px（手機才不會自動放大）
    - 不要做的事（例如：不要每個區塊都加陰影、不要混用圓角、不要寫死寬度）
+   - 不要像 AI 做的（參考 anthropics/skills 的 frontend-design）：靈感從這個行業自己的東西和用語來，換一個品牌名也能用的版型就是太通用；大膽的設計只用在一個地方，其他保持安靜；避開常見的 AI 樣子：米色底配襯線大標和陶土色、近黑底配一個螢光色、整頁同款圓角卡片、沒有順序卻編 01／02／03、每個標題上面都放一行小標
    - 需求沒有指定風格時，主題做 A、B 兩套讓局長選（寫進「## 待局長選」第 1 題，畫面稿加一個切換主題的按鈕）
 2. tokens.css：把 DESIGN.md 寫成 CSS 變數（:root，斷點寫在註解裡），加上元件的基本 class（例如 .btn、.btn-primary、.input、.card）和版面 class（例如 .container 有最大寬度和左右留白），前端會直接拿去用`
 const DESIGN_SYSTEM_KEEP = `1. DESIGN.md、tokens.css 已經有了：照現有的規範做，不要換主題、不要改現有的變數。真的缺（例如新元件）才加，加的寫進 DESIGN.md
-2. 新的畫面只用現有的變數和元件 class`
+2. 新的畫面只用現有的變數和元件 class
+3. 要查做法可以用 design-ref/ui-ux-pro-max/ 的設計資料庫（例如 ux-guidelines.csv、charts.csv），但不要因此換主題`
 const FE_STYLE = '樣式照設計規範：把 docs/design/tokens.css 複製到 web/ 裡（例如 web/src/styles/tokens.css，已經有就照設計稿更新）並全域載入；顏色、字級、間距、圓角、陰影都用裡面的 CSS 變數，按鈕、輸入框、卡片用規範的元件 class，不要另外寫死。要 RWD：照 DESIGN.md 的斷點，手機（375px）到桌機（1280px）都能用、不能橫向捲動；不要寫死寬度（用 max-width、%、flex、grid），web/index.html 要有 <meta name="viewport" content="width=device-width, initial-scale=1">。'
+/** 設計參考資料庫（ui-ux-pro-max-skill 的資料檔，MIT）：設計師開工時複製進工作資料夾，commit 前刪掉 */
+const DESIGN_REF = join(import.meta.dirname, 'design-ref')
+export function withDesignRef<T>(dir: string, run: () => Promise<T>): Promise<T> {
+  const to = join(dir, 'design-ref')
+  if (existsSync(DESIGN_REF)) cpSync(DESIGN_REF, to, { recursive: true })
+  return run().finally(() => rmSync(to, { recursive: true, force: true }))
+}
+/** 極端資料（做法參考 emilkowalski/skills 的 break-ui，MIT）：設計稿、驗收、瀏覽器測試都用 */
+const WORST_CASE = '極端但真的會出現的資料：很長的名字或標題（例如「王陳美玲-Wiśniewska」、40 字的商品名）、長到不能斷行的 email 或網址、只有 1 個字的名字、選填的欄位沒填、0 筆、剛好 1 筆（單複數、「共 1 筆」）、很多筆（100 筆以上要有分頁或捲動）、很大的數字和金額（1,234,567）、負數、emoji'
 /** 前端樣式有沒有寫死顏色（沒用 tokens 的變數）、寫死 400px 以上的寬度、web/index.html 缺 viewport：回傳「檔案：問題」，最多 10 筆；tokens 檔和測試不算 */
 export function styleDrift(dir: string): string[] {
   const root = join(dir, 'web'), out: string[] = []
@@ -445,7 +457,7 @@ ${f.change ? 'docs/spec.md 已經有了：先讀完，只更新這次改到的�
     const dir = await c.ws.worktree(full, 'design', f.dev!.branch)
     const res = await slots.run(() => patch(id, taskId, { status: 'queued', note: '排隊中' }), () => {
       patch(id, taskId, { status: 'coding', note: feedback ? '照局長的意見修改設計' : '做設計稿', startedAt: now() })
-      return ai(dir, `你是「${f.dept}科」的 UI/UX 設計師。
+      return withDesignRef(dir, () => ai(dir, `你是「${f.dept}科」的 UI/UX 設計師。
 
 ${context(f)}
 
@@ -454,11 +466,11 @@ ${f.dev!.slices ? `\n之後會照這些小功能一個一個做，線框要標�
 ${f.change ? 'docs/design/ 已經有上一版：在上面加這次的部分，其他保留。\n' : ''}請在 docs/design/ 做（先定設計規範，所有畫面都照它做，整個專案才會統一）：
 ${existsSync(join(dir, 'docs/design/DESIGN.md')) ? DESIGN_SYSTEM_KEEP : DESIGN_SYSTEM_NEW}
 3. README.md：頁面清單、每頁的用途和主要元件、操作流程（可以用 Mermaid）
-4. index.html：一個檔案的可點擊畫面稿（純 HTML＋CSS＋少量 JS，不要外部資源、不要連網路），用 <link rel="stylesheet" href="tokens.css"> 載入規範，只用 tokens.css 的變數和元件 class，不要另外寫死顏色、字級、間距。要有主題的樣子（照規範的顏色、字體、圓角），不是灰色線框。各頁之間可以切換，按鈕、表單、錯誤、空狀態、載入中都要畫出來。畫面稿本身要 RWD（有 viewport meta），上方加「手機／桌機」切換，把畫面寬度切成 375px 和 1280px，兩種都要排得好看
+4. index.html：一個檔案的可點擊畫面稿（純 HTML＋CSS＋少量 JS，不要外部資源、不要連網路），用 <link rel="stylesheet" href="tokens.css"> 載入規範，只用 tokens.css 的變數和元件 class，不要另外寫死顏色、字級、間距。要有主題的樣子（照規範的顏色、字體、圓角），不是灰色線框。各頁之間可以切換，按鈕、表單、錯誤、空狀態、載入中都要畫出來。上方加「示範資料／極端資料」切換，極端資料用${WORST_CASE}，畫面不能爆版（決定好超長文字要截斷還是換行，寫進 DESIGN.md）。畫面稿本身要 RWD（有 viewport meta），上方加「手機／桌機」切換，把畫面寬度切成 375px 和 1280px，兩種都要排得好看
 5. 需求文件的未決事項裡註明「交給設計師」的畫面問題：各做 A、B 兩種版本放進畫面稿讓局長比較。README.md 加一節「## 待局長選」，每題一行，格式：「1. 題目：A 是…；B 是…（推薦 A：理由）」。沒有要選的就不要寫這一節
-${feedback ? '6. 局長的意見裡選了版本的題目：畫面稿只留選定的版本、刪掉另一版（選的是主題就把 tokens.css、DESIGN.md 改成那一套），把那一題從「## 待局長選」移到「## 已選定」，寫明局長選了哪一版\n' : ''}只動 docs/design/。
+${feedback ? '6. 局長的意見裡選了版本的題目：畫面稿只留選定的版本、刪掉另一版（選的是主題就把 tokens.css、DESIGN.md 改成那一套），把那一題從「## 待局長選」移到「## 已選定」，寫明局長選了哪一版\n' : ''}只動 docs/design/（design-ref/ 是參考資料，不要改，做完後端會刪掉）。
 
-${rules('design')}`)
+${rules('design')}`))
     })
     if (res.limit || !res.ok) return stuck(id, taskId, res, '設計')
     const sha = await c.ws.commit(dir, f.dept || '', '設計', feedback ? '設計：照意見修改' : '設計：頁面、流程、線框')
@@ -629,7 +641,7 @@ ${rules(role)}`)
     const drift = styleDrift(dir)
     const res = await slots.run(() => patch(id, taskId, { status: 'queued', note: '排隊等驗收' }), () => {
       patch(id, taskId, { status: 'checking', note: '驗收前端畫面' })
-      return ai(dir, `你是「${f.dept}科」的 UI/UX 設計師。前端照你的設計稿（docs/design/）做好了 web/，請只讀程式碼驗收：頁面有沒有齊、元件和流程跟設計一不一致、錯誤和空狀態有沒有做，還有有沒有照設計規範（docs/design/DESIGN.md、tokens.css）：顏色、字級、間距、圓角都用變數，同一種元件（按鈕、輸入框、卡片、提示）每頁長得一樣，RWD 照規範的斷點做（手機不會橫向捲動、按鈕夠大）。
+      return ai(dir, `你是「${f.dept}科」的 UI/UX 設計師。前端照你的設計稿（docs/design/）做好了 web/，請只讀程式碼驗收：頁面有沒有齊、元件和流程跟設計一不一致、錯誤和空狀態有沒有做，還有有沒有照設計規範（docs/design/DESIGN.md、tokens.css）：顏色、字級、間距、圓角都用變數，同一種元件（按鈕、輸入框、卡片、提示）每頁長得一樣，RWD 照規範的斷點做（手機不會橫向捲動、按鈕夠大），遇到${WORST_CASE}，畫面會不會爆版（看程式有沒有處理截斷、換行、空狀態、分頁、數字格式）。
 ${drift.length ? `機器檢查找到寫死、沒用變數的樣式（一定要列進不一致）：\n${drift.join('\n')}\n` : ''}${scope(f)}${sliceOf(f) ? '只驗收這個小功能的畫面，後面才要做的頁面還沒有是正常的。\n' : ''}不要改任何檔案。最後一行只輸出 JSON：{"ok": true 或 false, "summary": "不一致的地方（條列在一行內）"}`)
     })
     if (res.limit || !res.ok) return stuck(id, taskId, res, '驗收')
@@ -735,7 +747,7 @@ ${last}
 1. start：要把網站開起來，在哪些資料夾跑哪個 npm script（只能用那個資料夾的 package.json 裡已經有的 script，例如 dev），各開在哪個 port。後端、前端都要開就都列，照啟動順序；要先建資料庫或放測試資料的，也用 package.json 裡的 script 列在最前面。
 2. url：全部開好之後，瀏覽器要打開的網址，只能是 http://localhost:port 開頭。
 3. steps：照使用者真的會做的順序，每條驗收條件至少一步。每步寫「做什麼」（點哪個按鈕、在哪一格輸入什麼）和「應該看到什麼」（看得到、可以檢查的結果）。
-4. 正常的流程之外也要測：必填沒填就送出、輸入不合規定的值、沒有資料時的畫面、重新整理後資料還在不在（有存資料的話）。
+4. 正常的流程之外也要測：必填沒填就送出、輸入不合規定的值、沒有資料時的畫面、重新整理後資料還在不在（有存資料的話）。有畫面的話加 1～2 步輸入極端資料（例如 40 字的名稱、1,234,567 這種大數字、emoji），看畫面不會爆版、文字有截斷或換行。
 5. 只用畫面上看得到的字描述（按鈕文字、標題、提示文字），不要寫程式裡的變數、class 或 id。看程式確認那些字真的會出現在畫面上，不確定的就不要寫。
 6. 有畫面的話，最後加 1～2 步用手機寬度（把瀏覽器寬度調成 375px）看主要畫面：不會橫向捲動、字讀得到、按鈕按得到。
 7. 只測這個小功能和它會影響到的地方，最多 20 步。
