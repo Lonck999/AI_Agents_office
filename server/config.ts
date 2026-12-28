@@ -1,6 +1,7 @@
 // 本機設定：選了哪個 AI、API key、GitHub 專案。存在 data/config.json（權限 600，不進 git），key 不會傳到網頁
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import type { DevRole } from '../src/domain/types.ts'
 
 export type Provider = 'claude-code' | 'codex' | 'gemini-cli' | 'anthropic' | 'openai' | 'google'
 export const KEY_PROVIDERS = ['anthropic', 'openai', 'google'] as const
@@ -20,6 +21,8 @@ export interface Config {
   ai?: { provider: Provider; model?: string; ok?: boolean }
   keys?: Partial<Record<KeyProvider, string>>
   github?: GithubConfig
+  /** 每個 skill 適合哪些角色（1F 服務大廳勾）；SA 只能從勾過的指派 */
+  skills?: Record<string, DevRole[]>
 }
 
 export function createConfig(dir: string) {

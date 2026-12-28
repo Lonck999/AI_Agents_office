@@ -102,6 +102,8 @@ export type DevStatus = 'todo' | 'queued' | 'coding' | 'waiting' | 'checking' | 
 /** SA 拆出來的一件工作 */
 export interface DevTask {
   id: string; role: DevRole; title: string; detail: string
+  /** SA 指派的 skill（局長在 1F 勾過這個角色可以用的） */
+  skills?: string[]
   status: DevStatus
   /** 等誰做完才能串接 */
   waitFor?: DevRole
@@ -186,7 +188,7 @@ export interface Flow {
   pm: { qa: { q: string; a: string }[]; requirements?: string }
   sa: { qa: { q: string; a: string }[]; feedback: string[]; rev: number; plan?: { stack: string; summary: string; arch: string; flow: string } }
   /** 第 2 階段：整合分支和任務 */
-  dev?: { branch: string; tasks: DevTask[]; /** 小功能（照先後順序）和現在做到哪一個；舊資料沒有，整個專案當成一個 */ slices?: DevSlice[]; slice?: string; /** 重切時要給 SA 看的上一版和意見 */ sliceAsk?: string; /** 科長退件：看的是哪一版、第幾輪；pending＝還沒分下去修 */ review?: { sha: string; round: number; summary: string; issues: ChiefIssue[]; pending?: boolean }; spec?: boolean; design?: 'todo' | 'review' | 'approved'; /** 局長說先做前幾個：沒做的小功能標題，之後用加功能接著做 */ later?: string[]; /** 規格審查時補的假設（開工前另外審規格，請局長在 PR 確認） */ specNotes?: string[]; /** 設計稿裡等局長選的版本（每題一行）；局長直接同意＝照設計師推薦 */ designChoices?: string[]; pr?: string }
+  dev?: { branch: string; tasks: DevTask[]; /** 小功能（照先後順序）和現在做到哪一個；舊資料沒有，整個專案當成一個 */ slices?: DevSlice[]; slice?: string; /** 重切時要給 SA 看的上一版和意見 */ sliceAsk?: string; /** 科長退件：看的是哪一版、第幾輪；pending＝還沒分下去修 */ review?: { sha: string; round: number; summary: string; issues: ChiefIssue[]; pending?: boolean }; spec?: boolean; design?: 'todo' | 'review' | 'approved'; /** 局長說先做前幾個：沒做的小功能標題，之後用加功能接著做 */ later?: string[]; /** 規格審查時補的假設（開工前另外審規格，請局長在 PR 確認） */ specNotes?: string[]; /** 設計稿裡等局長選的版本（每題一行）；局長直接同意＝照設計師推薦 */ designChoices?: string[]; /** SA 指派給設計師、測試員的 skill（他們的工作不是 SA 切的任務） */ skills?: Partial<Record<DevRole, string[]>>; pr?: string }
   change?: Change
   /** 之前做完的每一批（第一版、每次修改）和它的 PR */
   past?: { title: string; pr: string; done: string[] }[]

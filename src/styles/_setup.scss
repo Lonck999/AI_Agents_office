@@ -28,3 +28,13 @@
 .setup.embed h4{margin:10px 0 4px}
 .setup.embed h5{font-size:13px;margin:12px 0 4px}
 .setup.embed .setup-actions{justify-content:flex-start}
+
+// 1F：skill 分給哪些角色
+.skill-roles{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:10px}
+.skill-roles li{display:flex;flex-direction:column;gap:6px;padding:10px 0;border-bottom:1px solid var(--line)}
+.skill-roles small{display:block;color:var(--muted);font-size:12px;line-height:1.4;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.skill-roles .row{flex-wrap:wrap;gap:6px}
+.skill-roles .chip input{position:absolute;opacity:0;pointer-events:none}
+.skill-roles .chip{position:relative}
+.skill-roles .chip.on{border-color:var(--accent);color:var(--accent);font-weight:600}
+.skill-roles .chip:focus-within{outline:2px solid var(--accent);outline-offset:2px}

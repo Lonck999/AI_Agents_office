@@ -50,7 +50,7 @@ describe('第 2 階段的小工具', () => {
 })
 
 /** 假的 AI、假的跑測試、真的本機 git */
-function office(opts: { reject?: boolean; /** 只有一個純後端的小功能 */ one?: boolean; /** 只有一個有畫面的小功能 */ ui?: boolean; /** 修改時先回問一次；answer 是被問的人的回答（沒有＝要問局長） */ ask?: { answer?: string }; /** 設計稿留了 A／B 兩版等局長選 */ choices?: boolean; /** 規格審查有意見 */ specReview?: boolean; /** 這個角色第一次時間用完（幾次） */ limit?: { role: string; times: number } } = {}) {
+function office(opts: { reject?: boolean; /** 只有一個純後端的小功能 */ one?: boolean; /** 只有一個有畫面的小功能 */ ui?: boolean; /** 修改時先回問一次；answer 是被問的人的回答（沒有＝要問局長） */ ask?: { answer?: string }; /** 設計稿留了 A／B 兩版等局長選 */ choices?: boolean; /** 規格審查有意見 */ specReview?: boolean; /** 這個角色第一次時間用完（幾次） */ limit?: { role: string; times: number }; /** 局長在 1F 勾了 skill */ skills?: boolean } = {}) {
   const d = mkdtempSync(join(tmpdir(), 'office-dev-'))
   const remote = join(d, 'remote.git'), seed = join(d, 'seed')
   execFileSync('git', ['init', '-q', '--bare', '-b', 'main', remote])
@@ -91,12 +91,12 @@ function office(opts: { reject?: boolean; /** 只有一個純後端的小功能 
     beat: (f, b) => { f.beats.push({ id: rid(), at: '', dept: '工作', ...b } as Beat) },
     cards: (f, from, texts, kind = 'question', extra = {}) => { for (const text of texts) f.cards.push({ id: rid(), flowId: f.id, dept: '工作', from, kind, text, status: 'open', at: '', round: 'r', ...extra } as FlowCard) },
     askJSON: async <T,>(p: string) => (p.includes('規格審查員') ? (opts.specReview ? { fix: ['空清單要顯示什麼沒寫'], assume: ['日期一律用台北時間'] } : { fix: [], assume: [] }) : p.includes('回來問你') ? (opts.ask?.answer ? { answer: opts.ask.answer, unsure: false } : { unsure: true, why: '要局長決定按鈕行為' }) : p.includes('要交給誰修') ? { role: 'be' } : opts.ui ? { hasUI: true, slices: [{ title: '記一筆', accept: ['看得到剛記的'], tasks: [{ role: 'be', title: 'API' }, { role: 'fe', title: '畫面' }] }] } : { hasUI: !opts.one, slices: opts.one ? [{ title: 'API', accept: ['會動'], tasks: [{ role: 'be', title: 'API' }] }] : [
-      { title: '記一筆', delivers: '可以記帳', demo: '首頁按新增', accept: ['看得到剛記的'], blockedBy: [], tasks: [{ role: 'db', title: '資料表' }, { role: 'be', title: 'API' }, { role: 'fe', title: '畫面' }] },
+      { title: '記一筆', delivers: '可以記帳', demo: '首頁按新增', accept: ['看得到剛記的'], blockedBy: [], tasks: [{ role: 'db', title: '資料表' }, { role: 'be', title: 'API', skills: ['vue'] }, { role: 'fe', title: '畫面', skills: ['office:vue', 'bogus'] }] },
       { title: '月報', delivers: '看總額', demo: '打開月報', accept: ['總額正確'], blockedBy: [1], tasks: [{ role: 'be', title: '月報 API' }, { role: 'fe', title: '月報畫面' }] },
       { title: '匯出', delivers: '下載 CSV', demo: 'GET /export', accept: ['拿到 CSV'], blockedBy: [2], tasks: [{ role: 'be', title: '匯出 API' }] },
-    ] }) as T,
+    ], skills: { design: ['frontend-design'], qa: ['vue'] } }) as T,
     openPR: async () => { opened++; return 'https://github.com/o/r/pull/1' }, onPush: () => { pushed++ },
-    dataDir: join(d, 'data'), ws, coder, 
+    dataDir: join(d, 'data'), ws, coder, skills: () => (opts.skills ? { fe: [{ name: 'vue', description: 'Vue 3', path: '/s/vue' }], design: [{ name: 'frontend-design', description: '設計', path: '/s/fd' }] } : {}),
     verify: async (dir, sub) => {
       const key = `${basename(dir)}:${sub}`; verified.push(key)
       const nth = verified.filter(x => x === key).length
@@ -408,5 +408,27 @@ describe('設計規範：前端不能寫死樣式（2026-12-28）', () => {
     put('web/index.html', '<title>x</title>')
     expect(styleDrift(d)).toEqual(['web/src/App.vue：#ff0000、rgba(0, 0, 0, .5)', 'web/src/wide.css：寫死寬度 width: 960px、寫死寬度 min-width: 500px', 'web/index.html：沒有 viewport meta，手機會縮成桌機版'])
     expect(styleDrift(join(d, 'nope'))).toEqual([])
+  })
+})
+
+describe('SA 從局長勾過的 skill 指派（2026-12-28）', () => {
+  it('只留角色勾過的；切法卡片列出來；工程師和設計師的提示詞明講要載入哪幾個', async () => {
+    const { dev, flow, full } = office({ skills: true })
+    await dev.start('p1')
+    const t = flow().dev!.tasks
+    expect(t.find(x => x.role === 'fe')!.skills).toEqual(['vue']) // office:vue 認得、bogus 丟掉
+    expect(t.find(x => x.role === 'be')!.skills).toBeUndefined() // 後端沒勾 vue
+    expect(flow().dev!.skills).toEqual({ design: ['frontend-design'] }) // 測試員沒勾任何 skill
+    expect(flow().cards.at(-1)!.text).toContain('指派的 skill：前端 vue；設計 frontend-design')
+    await dev.approveSlices('p1')
+    await sleep(300)
+    expect(full.some(p => p.includes('UI/UX 設計師') && p.includes('這次指派給你的 skill：office:frontend-design'))).toBe(true)
+  })
+  it('沒勾任何 skill：SA 提示詞不提 skill，任務也沒有', async () => {
+    const { dev, flow } = office()
+    await dev.start('p1')
+    expect(flow().dev!.tasks.every(x => !x.skills)).toBe(true)
+    expect(flow().dev!.skills).toBeUndefined()
+    expect(flow().cards.at(-1)!.text).not.toContain('指派的 skill')
   })
 })
