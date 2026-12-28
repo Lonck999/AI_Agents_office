@@ -125,6 +125,22 @@ describe('副局長', () => {
     expect(suggestionOf('A（像是 B）還是 C？（建議：A，因為（括號）也行）')).toBe('A，因為（括號）也行')
     expect(suggestionOf('在哪一頁？')).toBe('')
   })
+  it('一輪多題一次回：沒寫到的照建議、寫到的用局長的話；沒建議又沒寫到的留著（2026-12-28）', async () => {
+    const o = await shipped(() => false)
+    o.setState('MERGED')
+    o.pm.push({ done: false, questions: ['誰會用？（建議：自己）', '要匯出嗎？（建議：不用）', '在哪一頁？'] }, { done: true, title: '加匯出', brief: '目標：匯出' })
+    await (await o.flows.change('p1', 'feature', '想加匯出')).done
+    const q = (t: string) => o.flow().cards.filter(c => c.text.startsWith(t)).at(-1)!
+    const r = o.flows.answerRound(q('誰會用').id, { 2: '要，CSV' })
+    expect(r.left).toBe(1)
+    expect(q('誰會用')).toMatchObject({ status: 'answered', answer: '照建議：自己' })
+    expect(q('要匯出')).toMatchObject({ status: 'answered', answer: '要，CSV' })
+    expect(q('在哪一頁')).toMatchObject({ status: 'open' })
+    expect(() => o.flows.answerRound(q('在哪一頁').id)).toThrow('都沒有建議')
+    expect(() => o.flows.answerRound(q('在哪一頁').id, { 5: 'x' })).toThrow('沒有第 5 題')
+    await o.flows.reply(q('在哪一頁').id, '記帳頁')
+    await o.until(() => o.asks.some(p => p.includes('答：照建議：自己') && p.includes('答：要，CSV')))
+  })
   it('修 bug：有建議的題目照建議回、沒建議的留給局長；SA 切法代同意；叫醒局長後不再代理', async () => {
     let on = true
     const o = await shipped(() => on)

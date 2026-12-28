@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import type { ChiefReport, Flow, FlowCard } from '../src/domain/types.ts'
-import { createApi, createTelegram, digestDue, digestOf, itemsOf, readSettings, type Actions, type Api } from './telegram.ts'
+import { createApi, createTelegram, digestDue, digestOf, itemsOf, readSettings, roundAnswers, type Actions, type Api } from './telegram.ts'
 
 const flow = (x: Partial<Flow> = {}): Flow => ({ id: 'p1', project: '記帳', stage: 'dev', dept: '工作', sort: { msgs: [] }, pm: { qa: [] }, sa: { qa: [], feedback: [], rev: 0 }, cards: [], beats: [], updatedAt: '', ...x })
 const card = (id: string, x: Partial<FlowCard> = {}): FlowCard => ({ id, flowId: 'p1', dept: '工作', from: 'pm', kind: 'question', text: '問題 ' + id, status: 'open', at: '', round: 'r', ...x })
@@ -15,7 +15,7 @@ function setup(flows: Flow[] = []) {
   const s = { flows, reports: [] as ChiefReport[], broken: false }, sent: string[] = [], docs: string[] = [], logs: string[] = []
   const close = (id: string, status: 'answered' | 'approved') => { for (const f of s.flows) for (const c of f.cards) if (c.id === id) c.status = status }
   const act = {
-    approve: vi.fn((id: string) => close(id, 'approved')), reply: vi.fn((id: string) => close(id, 'answered')),
+    approve: vi.fn((id: string) => close(id, 'approved')), reply: vi.fn((id: string) => close(id, 'answered')), answerRound: vi.fn((id: string, _a?: Record<number, string>) => { for (const f of s.flows) { const r = f.cards.find(c => c.id === id)?.round; for (const c of f.cards) if (c.round === r) c.status = 'answered' } }),
     sortAnswer: vi.fn(), confirm: vi.fn(), retry: vi.fn((): void => { s.flows[0].error = undefined }), change: vi.fn(async (): Promise<unknown> => ({})),
     designFiles: vi.fn(() => ({ readme: '', html: '<p>hi' })), merge: vi.fn(async (): Promise<{ note?: string }> => ({ note: '分支改名' })),
     depts: () => ['工作', '學習'], addDept: vi.fn(), addProject: vi.fn(),
@@ -164,5 +164,29 @@ describe('請求合併的卡片附上科長自己跑測試的證據（#16）', (
     expect(line).toContain('（abcdef1，server、web）：全部通過')
     expect(line).toContain('✓ 12 tests passed')
     expect(testedLine({ sha: 'zzz', tested: { sha: 'abcdef1234', ok: true, out: '', dirs: [], at: '' } } as never)).toBe('')
+  })
+})
+
+describe('同一輪多題合成一則（2026-12-28）', () => {
+  it('兩題以上合成一則，回「同意」＝全部照建議；一題的照舊', async () => {
+    const o = setup([flow({ stage: 'pm-ask', cards: [card('a', { text: '誰用？（建議：自己）' }), card('b', { text: '手機嗎？' }), card('c', { round: 'r2' })] })])
+    await o.t.sync()
+    expect(o.sent).toHaveLength(2)
+    expect(o.sent[0]).toContain('PM問你 2 題：\n1. 誰用？（建議：自己）\n2. 手機嗎？'); expect(o.sent[0]).toContain('（全部照建議）')
+    expect(o.sent[1]).toContain('問題 c')
+    await o.do('ok', 1)
+    expect(o.act.answerRound).toHaveBeenCalledWith('a')
+    await o.do('say', 2, '好')
+  })
+  it('只改其中幾題：一行一題', async () => {
+    const o = setup([flow({ stage: 'pm-ask', cards: [card('a', { text: '誰用？（建議：自己）' }), card('b', { text: '手機嗎？（建議：要）' })] })])
+    await o.t.sync()
+    await o.do('say', 1, '2. 不用，電腦就好')
+    expect(o.act.answerRound).toHaveBeenCalledWith('a', { 2: '不用，電腦就好' })
+  })
+  it('看懂回覆', () => {
+    expect(roundAnswers('全部照建議', 3)).toEqual({})
+    expect(roundAnswers('1. 自己\n第3題：不用', 3)).toEqual({ 1: '自己', 3: '不用' })
+    expect(() => roundAnswers('隨便', 3)).toThrow('第幾題')
   })
 })

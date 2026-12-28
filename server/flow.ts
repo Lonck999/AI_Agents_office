@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import type { Config } from './config.ts'
 import { sample } from './ai.ts'
 import { run } from './run.ts'
-import { hasTeam } from '../src/domain/flow.ts'
+import { hasTeam, openRound, suggestionOf } from '../src/domain/flow.ts'
 import type { Beat, ChiefReport, Flow, FlowCard, FlowRole, FlowsDoc, Project } from '../src/domain/types.ts'
 import { createDev, firstN, qaPassed, type DevCtx } from './dev.ts'
 import type { Workspace } from './workspace.ts'
@@ -44,10 +44,7 @@ export const DEPUTY: Partial<Record<NonNullable<FlowCard['action']>, { max: numb
   slices: { max: 1, what: '同意 SA 的切法' }, // 只有修 bug 的切法帶 auto（dev.ts）；局長提意見重切就交回局長
 }
 /** 題目裡 PM 建議的答案：「…？（建議：…）」的括號內容，沒有就回空字串 */
-export function suggestionOf(text: string) {
-  const i = text.lastIndexOf('（建議：')
-  return i < 0 ? '' : text.slice(i + 4).replace(/）\s*$/, '').trim()
-}
+export { suggestionOf } from '../src/domain/flow.ts'
 const LOG_MAX = 100
 /** 副局長能不能代同意這張卡片：要有規則、有 auto，而且同一件事代同意的次數還沒到上限 */
 export function deputyAllows(cards: FlowCard[], c: FlowCard) {
@@ -249,12 +246,12 @@ ${qaText(f.pm.qa)}
 
 規則：
 - 先檢查已經問到的答案清不清楚；不清楚的要追問。
-- 還缺重要資訊就再問（一次最多 3 題，簡短口語，台灣繁體中文）：使用者是誰、要解決什麼問題、核心功能、資料、平台、時程、限制。
+- 還缺重要資訊就再問（一次最多 3 題，簡短口語，台灣繁體中文）：使用者是誰、要解決什麼問題、核心功能、資料、平台、時程、限制。每題最後附上你建議的答案，寫成「（建議：…）」，讓局長回「好」或「全部照建議」就行。
 ${PM_ASK_RULES}
 - 已經問了 ${rounds} 輪，最多 ${PM_MAX_ROUNDS} 輪；每一項都清楚了才寫需求。
 - 都清楚了就寫一份需求文件給 SA（markdown，條列：目標、使用者、功能清單、非功能需求、限制、未決事項）。
 
-還要問：{"done": false, "questions": ["問題1", "問題2"]}
+還要問：{"done": false, "questions": ["問題1（建議：…）", "問題2（建議：…）"]}
 問清楚了：{"done": true, "requirements": "需求文件 markdown"}`)
     const g = get(f.id)!
     const qs = strs(r.questions)
@@ -394,6 +391,23 @@ ${PM_ASK_RULES}
     await dev.start(f.id)
   }
 
+  /**
+   * 一輪的問題一次回（2026-12-28）：answers 是「第幾題 → 回答」（從 1 開始），沒寫到的題目照建議；
+   * 沒建議又沒寫到的留著，局長之後再回。回傳還沒回的題數
+   */
+  function answerRound(cardId: string, answers: Record<number, string> = {}) {
+    const f = all().find(x => x.cards.some(c => c.id === cardId)) || fail('找不到這張卡片')
+    const c = f.cards.find(x => x.id === cardId)!
+    const list = openRound(f, c.round) // 照原本的順序編號
+    if (!list.length) fail('這一輪都回過了')
+    for (const n of Object.keys(answers).map(Number)) if (!list[n - 1]) fail(`沒有第 ${n} 題，這一輪只有 ${list.length} 題`)
+    const plan = list.map((x, i) => ({ x, a: (answers[i + 1] || '').trim() || (suggestionOf(x.text) ? `照建議：${suggestionOf(x.text)}` : '') }))
+    if (!plan.some(p => p.a)) fail('這幾題都沒有建議，要自己寫回答')
+    let last: unknown
+    for (const p of plan) if (p.a) last = reply(p.x.id, p.a) // 最後一題回完才會往下走
+    return { left: plan.filter(p => !p.a).length, next: last }
+  }
+
   // ---------- 局長在交流區回覆 ----------
   function reply(cardId: string, text: string) {
     const f = all().find(x => x.cards.some(c => c.id === cardId)) || fail('找不到這張卡片')
@@ -485,5 +499,5 @@ ${PM_ASK_RULES}
     return { readme: read('README.md', 20000), html: read('index.html', 400000) }
   }
 
-  return { recover, change, prIssues, startNew, sortAnswer, seen, confirm, reply, approve, retry, designFiles }
+  return { recover, change, prIssues, startNew, sortAnswer, seen, confirm, reply, answerRound, approve, retry, designFiles }
 }

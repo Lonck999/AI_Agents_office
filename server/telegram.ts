@@ -6,7 +6,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { parseEnv } from 'node:util'
-import { ROLE_NAME, STAGE_TEXT, stageText } from '../src/domain/flow.ts'
+import { openRound, ROLE_NAME, STAGE_TEXT, stageText, suggestionOf } from '../src/domain/flow.ts'
 import { ISSUE_KINDS } from '../src/domain/chief.ts'
 import type { ChiefPattern, ChiefReport, Flow } from '../src/domain/types.ts'
 
@@ -42,6 +42,7 @@ export function readSettings(file: string | undefined, user: string | undefined)
 export interface Actions {
   approve(cardId: string): unknown
   reply(cardId: string, text: string): unknown
+  answerRound(cardId: string, answers?: Record<number, string>): unknown
   sortAnswer(id: string, text: string): unknown
   confirm(id: string, dept: string, repoName: string): unknown
   retry(id: string): unknown
@@ -95,7 +96,21 @@ export function itemsOf(flows: Flow[], reports: ChiefReport[], a: Actions, patte
         },
       })
     }
-    for (const c of f.cards.filter(x => x.status === 'open' && !x.deputy)) { // 副局長接手的不用通知
+    // 同一輪兩題以上的問題合成一則：可以一次「全部照建議」，或只改其中幾題（2026-12-28）
+    const grouped = new Set<string>()
+    for (const round of new Set(f.cards.filter(x => x.status === 'open' && x.kind === 'question' && !x.deputy).map(x => x.round))) {
+      const list = openRound(f, round)
+      if (list.length < 2) continue
+      for (const c of list) grouped.add(c.id)
+      const from = list[0].from, any = list.some(c => suggestionOf(c.text))
+      out.push({
+        key: `round:${list.map(c => c.id).join(',')}`,
+        text: `${head}${ROLE_NAME[from]}問你 ${list.length} 題：\n${list.map((c, i) => `${i + 1}. ${c.text}`).join('\n')}\n\n${any ? '全部照建議就回「同意」。' : ''}要自己答就一題一行寫「第幾題. 回答」，例如「2. 不用」${any ? '，沒寫到的照建議' : ''}。`,
+        ...(any && { ok: '全部照建議', onOk: () => { void a.answerRound(list[0].id) } }),
+        onReply: t => { void a.answerRound(list[0].id, roundAnswers(t, list.length)) },
+      })
+    }
+    for (const c of f.cards.filter(x => x.status === 'open' && !x.deputy && !grouped.has(x.id))) { // 副局長接手的不用通知
       const approval = c.kind === 'approval', plan = approval && !c.action ? f.sa.plan : undefined
       out.push({
         key: `card:${c.id}`,
@@ -148,6 +163,17 @@ export function digestOf(flows: Flow[], since: string): string | null {
 export function digestDue(now: Date, last: string | undefined): boolean {
   const at = new Date(now); at.setHours(DIGEST_AT.h, DIGEST_AT.m, 0, 0)
   return now >= at && (!last || new Date(last) < at)
+}
+/** 一輪多題的回覆：「好／同意／照建議」＝全部照建議；否則一行一題「2. 回答」 */
+export function roundAnswers(t: string, n: number): Record<number, string> {
+  if (/^\s*(好|同意|ok|OK|照建議|全部照建議)\s*$/.test(t)) return {}
+  const out: Record<number, string> = {}
+  for (const line of t.split('\n')) {
+    const m = line.match(/^\s*第?\s*(\d+)\s*題?\s*[.、．:：)）]\s*(.+)$/)
+    if (m) out[Number(m[1])] = m[2].trim()
+  }
+  if (!Object.keys(out).length) throw new Error(n === 1 ? '要寫回答' : `看不懂。全部照建議就回「同意」；要改就一題一行寫「第幾題. 回答」，例如「2. 不用」`)
+  return out
 }
 export interface TgDeps {
   api: Api; user: number; file: string

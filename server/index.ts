@@ -164,6 +164,7 @@ const routes: Record<string, Handler> = {
   'POST /api/flow/sort': async req => { const { id, text } = await body(req); flows.sortAnswer(String(id), String(text || '')); return { ok: true } },
   'POST /api/flow/confirm': async req => { const { id, dept, repoName } = await body(req); void flows.confirm(String(id), String(dept), String(repoName)); return { ok: true } },
   'POST /api/flow/reply': async req => { const { cardId, text } = await body(req); void flows.reply(String(cardId), String(text || '')); return { ok: true } },
+  'POST /api/flow/round': async req => { const { cardId, answers } = await body(req); const r = flows.answerRound(String(cardId), answers && typeof answers === 'object' ? answers as Record<number, string> : {}); return { ok: true, left: r.left } },
   'POST /api/flow/approve': async req => { const { cardId } = await body(req); flows.approve(String(cardId)); return { ok: true } },
   'POST /api/flow/design': async req => { const { id } = await body(req); return flows.designFiles(String(id)) },
   'POST /api/flow/change': async req => { const { id, kind, text } = await body(req); await flows.change(String(id), String(kind), String(text || '')); return { ok: true } },
@@ -217,7 +218,7 @@ const telegram = tg && createTelegram({
   reports: () => (store.get(PRIV, 'chiefReports') as ChiefReportsDoc | undefined)?.list || [],
   patterns: () => chief.patterns(),
   act: {
-    approve: flows.approve, reply: flows.reply, sortAnswer: flows.sortAnswer, confirm: flows.confirm, retry: flows.retry, change: flows.change, designFiles: flows.designFiles,
+    approve: flows.approve, reply: flows.reply, answerRound: flows.answerRound, sortAnswer: flows.sortAnswer, confirm: flows.confirm, retry: flows.retry, change: flows.change, designFiles: flows.designFiles,
     merge: chief.approve, writeRule: chief.writeRule, dismissRule: chief.dismissRule, depts,
     addDept(name) {
       const f = floors(), custom = f.depts || [], hidden = f.hidden || []

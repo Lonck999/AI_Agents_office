@@ -16,6 +16,15 @@ export const activeProjects = (flows: Flow[], projects: { id: string; status: st
   flows.filter(f => f.dept === dept && projects.find(p => p.id === f.id)?.status !== 'closed').length
 
 /** 交流區最上面的卡片：還沒回的在前面（舊的先） */
+/** 題目裡附的建議答案：「…（建議：xxx）」取出 xxx；沒有就回空字串 */
+export function suggestionOf(text: string) {
+  const i = text.lastIndexOf('（建議：')
+  return i < 0 ? '' : text.slice(i + 4).replace(/）\s*$/, '').trim()
+}
+/** 同一輪還沒回的問題（局長要回的，不含副局長接手的）；兩題以上才值得「全部照建議」 */
+export function openRound(f: Flow, round: string): FlowCard[] {
+  return f.cards.filter(c => c.round === round && c.status === 'open' && c.kind === 'question' && !c.deputy)
+}
 export function openCards(flows: Flow[]): FlowCard[] {
   return flows.flatMap(f => f.cards.filter(c => c.status === 'open')).sort((a, b) => a.at.localeCompare(b.at))
 }
