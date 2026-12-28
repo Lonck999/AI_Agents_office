@@ -8,7 +8,7 @@ import { sample } from './ai.ts'
 import { run } from './run.ts'
 import { hasTeam } from '../src/domain/flow.ts'
 import type { Beat, ChiefReport, Flow, FlowCard, FlowRole, FlowsDoc, Project } from '../src/domain/types.ts'
-import { createDev, qaPassed, type DevCtx } from './dev.ts'
+import { createDev, firstN, qaPassed, type DevCtx } from './dev.ts'
 import type { Workspace } from './workspace.ts'
 
 export interface FlowDeps {
@@ -402,7 +402,11 @@ ${PM_ASK_RULES}
     if (!text.trim()) fail('要寫回覆')
     c.status = 'answered'; c.answer = text.trim().slice(0, 2000); c.answeredAt = now()
     if (c.action === 'review') { save(f); return bg(f.id, REVIEW_LABEL, () => dev.fixReview(f.id, c.answer!)) }
-    if (c.action === 'slices') { save(f); return bg(f.id, 'SA 照你的意見重切小功能…', () => dev.start(f.id, c.answer!)) }
+    if (c.action === 'slices') { // 「先做前 N 個」＝同意前 N 個；其他意見＝SA 重切
+      const n = firstN(c.answer!)
+      save(f)
+      return n ? bg(f.id, '', () => dev.keepSlices(f.id, n)) : bg(f.id, 'SA 照你的意見重切小功能…', () => dev.start(f.id, c.answer!))
+    }
     if (c.action === 'design') { save(f); return bg(f.id, '', () => dev.design(f.id, c.taskId!, c.answer!)) } // 設計照意見改
     if (c.action === 'continue') { save(f); return bg(f.id, '', () => dev.resume(f.id, c.taskId!, c.answer!)) } // 帶著提示再試
     if (c.action === 'push') { save(f); return } // 不同意 push：先停在這裡，按「再試一次」會重新請示

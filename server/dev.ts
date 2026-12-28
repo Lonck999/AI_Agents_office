@@ -45,7 +45,8 @@ const MAX_CHECK = 3
 const MAX_ASK = 2
 /** 時間或步數用完時，同一件工作自動接著做幾次才問局長 */
 const AUTO_RESUME = 2 // 同一件工作回去問給任務的人幾次，還不清楚就問局長
-const MAX_SLICES = 8
+/** 安全上限：只防 AI 出錯切出幾百個；切多少由局長在切法卡片決定（2026-12-28） */
+const MAX_SLICES = 30
 const MAX_REVIEW = 3 // 科長退件最多自動修幾輪
 const MAX_QA = 3 // 瀏覽器測試沒過，最多自動修幾輪
 /** 什麼才算有用的測試（做法參考 mattpocock/skills 的 tdd，MIT） */
@@ -117,6 +118,27 @@ export function qaCardText(title: string, full: string, branch: string, plan: Qa
 }
 /** 回覆是不是「通過」 */
 export const qaPassed = (text: string) => /^\s*(全部)?(通過|pass(ed)?)/i.test(text) && !/沒過|不通過|失敗/.test(text)
+
+/** 切法卡片上的預估：幾個小功能、幾次瀏覽器測試；多的話提示可以分批 */
+export function sliceEstimate(slices: DevSlice[], tasks: DevTask[]) {
+  const ui = slices.filter(s => tasks.some(t => t.slice === s.id && t.role === 'fe')).length
+  return `預估：共 ${slices.length} 個小功能${ui ? `，其中 ${ui} 個有畫面，要做 ${ui} 次瀏覽器測試` : '，都沒有畫面，不用瀏覽器測試'}。` +
+    (slices.length > 3 ? `太多的話可以回「先做前 3 個」，剩下的之後用加功能接著做。` : '')
+}
+/** 局長回「先做前 N 個」：只留前 N 個小功能（已經照先後排好，要等的一定在前面），剩下的記起來之後再做 */
+export function keepFirst(slices: DevSlice[], tasks: DevTask[], n: number) {
+  if (!Number.isInteger(n) || n < 1) fail('要做幾個要寫正整數')
+  if (n >= slices.length) return { slices, tasks, later: [] as string[] }
+  const kept = slices.slice(0, n), ids = new Set(kept.map(s => s.id))
+  const mine = tasks.filter(t => !t.slice || ids.has(t.slice))
+  const keep = mine.some(t => t.role === 'fe') ? mine : mine.filter(t => t.role !== 'design') // 留下的都沒畫面就不用設計
+  return { slices: kept, tasks: keep, later: slices.slice(n).map(s => s.title) }
+}
+/** 局長的回覆是不是「先做前 N 個」 */
+export function firstN(text: string): number | null {
+  const m = text.match(/先(?:做|處理)?前\s*(\d+)\s*個/)
+  return m ? Number(m[1]) : null
+}
 
 /**
  * SA 切出來的小功能：照「要等誰」排好先後順序，每個小功能裡每個角色最多一件。
@@ -274,7 +296,7 @@ ${last}
 切法：
 - 每個小功能都是很窄但完整的一條線：從資料表、API 到畫面都做到，做完就能單獨展示、單獨測試。不要切成「先做全部資料表、再做全部 API」。
 ${ch?.kind === 'bug' ? '- 一個 bug 就是一個小功能，不要為了它順便重構。驗收條件第一條寫怎麼確認 bug 修好了，最後一條寫哪些原本正常的功能要照舊。只列真的要改的角色。' : ch ? '- 專案骨架已經有了，只切這次要加的部分，照現有的做法接上去。' : '- 第一個小功能要最小，順便把專案骨架跑起來。'}
-- 每個小功能小到每個工程師一次（${LIMITS.minutes} 分鐘內）做得完。最多 ${MAX_SLICES} 個。
+- 每個小功能小到每個工程師一次（${LIMITS.minutes} 分鐘內）做得完。寧可切細：一個小功能只做一件使用者看得到的事，驗收條件才會具體；不要為了少切幾個把功能合在一起。數量不限，局長會看數量決定要不要分批做。
 - blockedBy 寫真的要等的小功能是第幾個（從 1 開始），沒有就給空陣列。
 - accept 是驗收條件：從使用者的角度寫，看得到、測得到的結果，1～8 條。
 - demo 寫怎麼展示：打開哪一頁、按什麼、會看到什麼（沒畫面就寫呼叫哪支 API）。
@@ -287,8 +309,15 @@ ${ch?.kind === 'bug' ? '- 一個 bug 就是一個小功能，不要為了它順�
     const { slices, tasks } = normalizeSlices(r.slices, r.hasUI !== false)
     const g = c.get(id)!
     c.beat(g, { actor: 'sa', kind: 'lounge' })
-    c.cards(g, 'sa', [`「${f.project}」${ch ? `這次的「${ch.title}」` : ''}切成 ${slices.length} 個小功能，會照順序一個做完、測過再做下一個：\n${slicesText(slices)}\n\n這樣切可以嗎？`], 'approval', { action: 'slices', auto: ch?.kind === 'bug' && !feedback ? `bug:${ch.n}` : undefined }) // 修 bug 的切法副局長可以代同意
+    c.cards(g, 'sa', [`「${f.project}」${ch ? `這次的「${ch.title}」` : ''}切成 ${slices.length} 個小功能，會照順序一個做完、測過再做下一個：\n${slicesText(slices)}\n\n${sliceEstimate(slices, tasks)}\n\n這樣切可以嗎？`], 'approval', { action: 'slices', auto: ch?.kind === 'bug' && !feedback ? `bug:${ch.n}` : undefined }) // 修 bug 的切法副局長可以代同意
     c.save({ ...g, busy: undefined, dev: { ...g.dev!, slices, slice: slices[0].id, tasks, design: tasks.some(t => t.role === 'design') ? 'todo' : 'approved' } })
+  }
+  /** 局長回「先做前 N 個」：只做前 N 個，其他的記在 later，PR 說明會列出來 */
+  async function keepSlices(id: string, n: number) {
+    const g = c.get(id) || fail('找不到這個流程')
+    const k = keepFirst(g.dev!.slices!, g.dev!.tasks, n)
+    c.save({ ...g, dev: { ...g.dev!, slices: k.slices, tasks: k.tasks, later: k.later.length ? k.later : undefined, design: k.tasks.some(t => t.role === 'design') ? g.dev!.design : 'approved' } })
+    return approveSlices(id)
   }
   /** 局長同意切法：分工作，設計和訂規格同時開始 */
   async function approveSlices(id: string) {
@@ -857,7 +886,7 @@ ${context(f)}
     const r = await run('git', ['push', '-u', 'origin', branch], { cwd: c.ws.mainOf(full), timeout: 300000 })
     if (!r.ok) fail('push 失敗：' + (r.err || r.out).trim().slice(0, 300))
     const ch = f.change, title = ch ? `${ch.kind === 'bug' ? '修正' : '新增'}：${ch.title}` : `${f.project}：第一版`
-    const body = `${f.project}\n\n${ch ? `${ch.brief}\n\n` : ''}${f.dev!.slices ? slicesText(f.dev!.slices) : f.dev!.tasks.map(t => `- ${ROLE_NAME[t.role]}：${t.title}`).join('\n')}\n\n規格：docs/spec.md${taskOf(f, 'design') ? '\n設計：docs/design/' : ''}${f.dev!.specNotes?.length ? `\n\n規格審查時補的假設（寫在 docs/spec.md「假設」一節，請確認）：\n${f.dev!.specNotes.map(x => `- ${x}`).join('\n')}` : ''}\n\n（專案開發局${f.dept}科自動開的 PR）`
+    const body = `${f.project}\n\n${ch ? `${ch.brief}\n\n` : ''}${f.dev!.slices ? slicesText(f.dev!.slices) : f.dev!.tasks.map(t => `- ${ROLE_NAME[t.role]}：${t.title}`).join('\n')}\n\n規格：docs/spec.md${taskOf(f, 'design') ? '\n設計：docs/design/' : ''}${f.dev!.specNotes?.length ? `\n\n規格審查時補的假設（寫在 docs/spec.md「假設」一節，請確認）：\n${f.dev!.specNotes.map(x => `- ${x}`).join('\n')}` : ''}${f.dev!.later?.length ? `\n\n這次先做到這裡，之後再用加功能接著做：\n${f.dev!.later.map(x => `- ${x}`).join('\n')}` : ''}\n\n（專案開發局${f.dept}科自動開的 PR）`
     const url = f.dev!.pr || await (c.openPR || openPR)(full, branch, title, body) // 已經開過就只要 push
     const g = c.get(id)!
     g.dev!.pr = url
@@ -877,5 +906,5 @@ ${context(f)}
     }
   }
 
-  return { start, approveSlices, approveDesign, design, resume, push, finish, kick, receiveReview, fixReview, qaResult, recover: recover() }
+  return { start, approveSlices, keepSlices, approveDesign, design, resume, push, finish, kick, receiveReview, fixReview, qaResult, recover: recover() }
 }
