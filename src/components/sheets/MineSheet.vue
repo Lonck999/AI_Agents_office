@@ -62,6 +62,18 @@ async function copy() {
 }
 import { isLocal, openSetup, setup } from '../../composables/useLocal'
 import { chiefCounts } from '../../domain/chief'
+import { openCards, sortingFlow, stageText } from '../../domain/flow'
+import FlowCards from '../FlowCards.vue'
+import NewProject from '../NewProject.vue'
+import ChangeBox from '../ChangeBox.vue'
+// 本機版總控台（2026-12-28）：等你決定的事、每個專案做到哪、開新專案／回報 bug／加功能，都在這裡；其他設定收進「其他」
+const sorting = computed(() => sortingFlow(store.flows))
+const merges = computed(() => chiefRows.value.filter(c => c.request))
+const waiting = computed(() => openCards(store.flows).length + (sorting.value ? 1 : 0) + merges.value.reduce((n, c) => n + c.request, 0))
+const active = computed(() => store.flows.filter((f): f is typeof f & { dept: string } => !!f.dept && f !== sorting.value).slice().sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)))
+const progress = (f: (typeof active.value)[number]) => { const l = f.dev?.slices || []; return l.length ? `・${l.filter(x => x.status === 'done').length}/${l.length} 個小功能` : '' }
+const changing = ref('')
+const openPr = (url: string) => window.open(url, '_blank', 'noopener,noreferrer')
 const chiefRows = computed(() => Object.entries(store.chiefRepos).filter(([, l]) => l?.length).map(([dept, l]) => ({ dept, repos: l.length, ...chiefCounts(store.chiefReports, dept) })))
 const openChief = (dept: string) => office.openChief(dept)
 </script>
@@ -70,6 +82,30 @@ const openChief = (dept: string) => office.openChief(dept)
   <h3 id="sheetTitle">局長室</h3>
   <p v-if="!isHost" class="ro">這裡只有局長本人能進來。</p>
   <template v-else>
+    <template v-if="isLocal">
+      <h4>等你決定<template v-if="waiting">（{{ waiting }}）</template></h4>
+      <p v-if="!waiting" class="ro">目前沒有要你決定的事。</p>
+      <button v-if="sorting" class="btn wide" type="button" @click="office.openSort()">分類企鵝在問「{{ sorting.project }}」的問題：去回答</button>
+      <button v-for="c in merges" :key="c.dept" class="btn wide" type="button" @click="openChief(c.dept)">{{ c.dept }}科長：{{ c.request }} 件請求合併，去看</button>
+      <FlowCards bare />
+      <h4>專案進度</h4>
+      <p v-if="!active.length" class="ro">還沒有專案。在下面開一個。</p>
+      <section v-for="f in active" :key="f.id" class="console-flow">
+        <p><b>「{{ f.project }}」</b><span class="ro">{{ f.dept }}科・{{ stageText(f, store.chiefReports) }}{{ progress(f) }}</span></p>
+        <p v-if="f.busy" class="ro">{{ f.busy }}</p>
+        <div class="row">
+          <button class="btn" type="button" @click="office.openTasks(f.dept!)">任務牆</button>
+          <button class="btn" type="button" @click="office.openMeeting()">架構和設計</button>
+          <button v-if="f.dev?.pr" class="btn" type="button" @click="openPr(f.dev.pr)">看 PR</button>
+          <button v-if="f.stage === 'pr' && !f.busy && changing !== f.id" class="btn" type="button" @click="changing = f.id">回報 bug／加功能</button>
+        </div>
+        <ChangeBox v-if="changing === f.id && f.stage === 'pr' && !f.busy" :id="f.id" />
+      </section>
+      <h4>開新專案</h4>
+      <NewProject />
+    </template>
+    <details :open="!isLocal" class="console-more">
+    <summary v-if="isLocal">其他設定（科長、AI、門禁、名稱）</summary>
     <h4>顯示名稱</h4>
     <form class="crow" @submit.prevent="saveNick">
       <input v-model="nick" placeholder="局長的稱呼" aria-label="顯示名稱">
@@ -117,5 +153,6 @@ const openChief = (dept: string) => office.openChief(dept)
     <textarea ref="codeEl" class="code" rows="7" readonly aria-label="給 Claude 的指令" :value="syncText" />
     <button class="btn wide" type="button" @click="copy">複製這段指令</button>
     </template>
+    </details>
   </template>
 </template>
