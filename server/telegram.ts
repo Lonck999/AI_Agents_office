@@ -106,7 +106,7 @@ export function itemsOf(flows: Flow[], reports: ChiefReport[], a: Actions, patte
         ...(c.action === 'design' && { doc: () => { const html = a.designFiles(f.id).html; return html ? { name: 'design.html', content: html } : null } }),
       })
     }
-    if (f.stage === 'pr-ask' && !f.busy && !f.error && !f.cards.some(c => c.status === 'open')) out.push({ key: `again:${f.id}`, text: `${head}先不 push，停在這裡。想好了再說。`, ok: '重新請示', onOk: () => { void a.retry(f.id) } })
+    if (f.stage === 'pr-ask' && !f.busy && !f.error && !f.cards.some(c => c.status === 'open')) out.push({ key: `again:${f.id}`, text: `${head}寫完了，但還沒 push 開 PR。`, ok: '再試一次', onOk: () => { void a.retry(f.id) } })
     if (f.stage === 'no-team') out.push({ key: `noteam:${f.id}`, info: true, text: `${head}repo 建好了，但「${f.dept}」科還沒有 AI 團隊，不會自動開發。` })
     const sl = f.dev?.slices || []
     sl.forEach((s, i) => { if (s.status === 'done') out.push({ key: `slice:${f.id}:${f.dev!.branch}:${s.id}`, info: true, text: `${head}✅ 小功能 ${i + 1}/${sl.length}「${s.title}」做好了，測試通過。\n${s.delivers}` }) })

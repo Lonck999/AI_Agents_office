@@ -87,9 +87,9 @@ describe('局長的回覆', () => {
     await o.do('say', 1, '學習 my-gym'); expect(o.act.confirm).toHaveBeenLastCalledWith('p1', '學習', 'my-gym'); expect(o.act.addDept).not.toHaveBeenCalled()
     await o.do('ok', 2); expect(o.act.addDept).toHaveBeenCalledWith('健身'); expect(o.act.confirm).toHaveBeenLastCalledWith('p1', '健身', 'gym')
   })
-  it('不同意 push 之後還有路可以回來', async () => {
+  it('不同意 push 之後還有路可以回來（舊的 push 卡片）', async () => {
     const o = setup([flow({ stage: 'pr-ask', cards: [card('a', { kind: 'approval', action: 'push' })] })]); await o.t.sync()
-    await o.do('say', 1, '先不要'); expect(o.sent[1]).toContain('重新請示'); await o.do('ok', 2); expect(o.act.retry).toHaveBeenCalled()
+    await o.do('say', 1, '先不要'); expect(o.sent[1]).toContain('還沒 push 開 PR'); await o.do('ok', 2); expect(o.act.retry).toHaveBeenCalled()
   })
 })
 

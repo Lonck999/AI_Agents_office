@@ -39,6 +39,35 @@ interface PR {
   baseRefName: string; isDraft: boolean; mergeable: string; body: string; statusCheckRollup: any[]; isCrossRepository: boolean; state: string
 }
 
+/** 資安角度另開一個 AI 審：只看安全性，跟一般審查分開，才不會被其他問題稀釋 */
+export function securityPrompt(dept: string, repo: string, pr: Pick<PR, 'number' | 'title'>, diff: string, truncated: boolean, skipped: string[] = [], extra: ReviewExtra = {}) {
+  return `你是「${dept}科」科長找來的資安審查員，只從資安角度審查下面這個 GitHub Pull Request，用台灣繁體中文寫。一般的 bug、風格、效能不用管，另一位會看。
+
+逐項看 diff 有沒有這些問題：
+1. 權限：誰都能讀、改、刪別人的資料；後端沒檢查登入或身分；前端藏按鈕當成權限控管
+2. 輸入：後端沒有自己再驗一次（只靠前端驗）；SQL、指令、檔案路徑由使用者輸入拼出來；把使用者輸入直接塞進 HTML（XSS）
+3. 金鑰和個資：金鑰、密碼、token 寫死在程式或設定檔；印進 log；回傳給前端；個資沒必要也存下來或回傳
+4. 對外：CORS 全開還帶 cookie；錯誤訊息洩漏內部細節（堆疊、SQL）；上傳檔案沒限制類型和大小；登入、寄信、驗證碼這類沒有次數限制
+5. 套件：新加的相依套件來源可疑，或為了小功能加很大的套件
+只列這個 diff 裡真的有的問題，要指出檔案和行號、怎麼被利用、怎麼改。「以後可能會」的假設性問題不要列。真的沒有，issues 給空陣列。
+${truncated ? 'diff 太長被截斷了：看不到的部分不要開成 issue。\n' : ''}
+只回一個 JSON，不要加任何其他文字或 \`\`\`：
+{"ok": true 或 false, "summary": "資安角度的結論（條列，150 字內）", "issues": [{"path": "檔案路徑", "line": 新版本的行號, "body": "資安：問題、怎麼被利用、建議怎麼改", "kind": "security"}]}
+
+repo：${repo}
+PR #${pr.number}：${pr.title}
+${extra.related ? `\n相關程式碼（diff 以外用到被改名稱的地方）：\n${extra.related}\n` : ''}
+${skipped.length ? `自動產生的檔案沒附上：${skipped.join('、')}\n` : ''}diff：
+${diff}`
+}
+
+/** 兩路審查合起來：任一路有問題就不算過；資安的問題一律標 security、body 開頭寫「資安：」 */
+export function mergeVerdicts(main: { ok: boolean; summary: string; issues: ChiefIssue[] }, sec: { ok: boolean; summary: string; issues: ChiefIssue[] } | null) {
+  if (!sec) return { ...main, summary: main.summary + '\n（資安角度沒審成，只有一般審查）' }
+  const issues = [...main.issues, ...sec.issues.map(i => ({ ...i, kind: 'security' as const, body: i.body.startsWith('資安') ? i.body : '資安：' + i.body }))]
+  return { ok: issues.length === 0 && main.ok && sec.ok, summary: `${main.summary}\n\n資安角度：${sec.summary || '沒有發現問題'}`, issues }
+}
+
 /** 審 PR 的提示：有規格就多看一路「有沒有照規格做」 */
 export function reviewPrompt(dept: string, repo: string, pr: Pick<PR, 'number' | 'title' | 'headRefName' | 'baseRefName' | 'author' | 'body'>, diff: string, truncated: boolean, spec: string, skipped: string[] = [], extra: ReviewExtra = {}) {
   const rules = (extra.rules || []).filter(r => r.text.trim())
@@ -174,8 +203,15 @@ export function createChief(d: ChiefDeps) {
     if (truncated) diff = diff.slice(0, MAX_DIFF)
     const spec = await specOf(repo, pr.headRefOid)
     const { extra, context } = await reviewContext(repo, pr, diff)
-    const text = await sample(d.config(), reviewPrompt(dept, repo, pr, diff, truncated, spec, skipped, extra), undefined, { timeout: 600000, maxTokens: 4096 })
-    const v = parseReview(text)
+    const opts = { timeout: 600000, maxTokens: 4096 }
+    const [text, secText] = await Promise.all([
+      sample(d.config(), reviewPrompt(dept, repo, pr, diff, truncated, spec, skipped, extra), undefined, opts),
+      sample(d.config(), securityPrompt(dept, repo, pr, diff, truncated, skipped, extra), undefined, opts).catch(() => ''), // 資安這一路失敗不擋一般審查
+    ])
+    let sec: ReturnType<typeof parseReview> | null = null
+    try { sec = secText ? parseReview(secText) : null } catch { sec = null }
+    const v = mergeVerdicts(parseReview(text), sec)
+    if (sec) context.push('資安角度另外審了一次')
     return { ...v, truncated, diff, context }
   }
 

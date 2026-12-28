@@ -40,8 +40,8 @@ async function shipped(deputy: boolean | (() => boolean) = false, prFails = 0) {
   const flow = (): Flow => doc.list[0]
   const card = (action?: string) => flow().cards.filter(c => c.status === 'open' && c.action === action).at(-1)!
   const until = async (ok: () => boolean) => { for (let i = 0; i < 200 && !ok(); i++) await new Promise(r => setTimeout(r, 25)) }
-  // 開副局長時 push 不用局長同意，等它自己 push 完
-  const ship = async () => { await flows.approve(card('slices').id); if (deputy) await until(() => flow().stage === 'pr'); else await flows.approve(card('push').id) }
+  // 做完直接 push 開 PR（2026-12-28 起不用局長同意），等它自己 push 完
+  const ship = async () => { await flows.approve(card('slices').id); await until(() => flow().stage === 'pr') }
   await flows.approve('arch'); await ship()
   return { d, remote, ws, flows, flow, card, ship, until, asks, code, prs, pm, setState: (s: string) => { state = s } }
 }
@@ -96,14 +96,13 @@ describe('第一版做完之後', () => {
 })
 
 describe('副局長', () => {
-  it('push 並開 PR 不用局長同意：自動處理、記進摘要、Telegram 不通知', async () => {
-    const o = await shipped(true)
-    expect(o.flow().stage).toBe('pr')
-    expect(o.prs.length).toBe(1)
-    const push = o.flow().cards.find(c => c.action === 'push')!
-    expect(push).toMatchObject({ status: 'approved', by: 'deputy', deputy: true })
-    expect(o.flow().deputyLog?.at(-1)?.text).toContain('push 並開 PR')
-    expect(itemsOf([o.flow()], [], {} as Actions).some(x => x.key === `card:${push.id}`)).toBe(false)
+  it('push 並開 PR 不用卡片：做完直接開，副局長開不開都一樣', async () => {
+    for (const deputy of [true, false]) {
+      const o = await shipped(deputy)
+      expect(o.flow().stage).toBe('pr')
+      expect(o.prs.length).toBe(1)
+      expect(o.flow().cards.some(c => c.action === 'push')).toBe(false)
+    }
   }, 60000)
   it('出錯自動重試一次；重試什麼都沒做就把錯誤交給局長', async () => {
     const o = await shipped(true, 1)

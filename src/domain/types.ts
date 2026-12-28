@@ -90,7 +90,7 @@ export type FlowStage =
   | 'review' // 架構好了，等局長同意
   | 'approved' // 局長同意架構（第 2 階段從這裡接）
   | 'dev' // 第 2 階段：設計、訂規格、寫程式、自我檢查
-  | 'pr-ask' // 寫完了，等局長同意 push 並開 PR
+  | 'pr-ask' // 寫完了，正在 push 並開 PR（push 失敗就停在這裡，再試一次）
   | 'pr' // PR 開好了，交給科長
   | 'change' // 做完之後回報 bug／加功能：PM 在看
   | 'change-ask' // PM 有問題要問局長
@@ -111,6 +111,8 @@ export interface DevTask {
   files?: string[]; test?: { ok: boolean; out: string; at: string }
   /** 正在照這份意見修改（卡住或後端重開時，接著修的時候還要用）；測試員：上一次瀏覽器測試沒過的報告 */
   fixing?: string
+  /** 時間或步數用完、自動接著做過幾次（超過上限才問局長） */
+  autoResumes?: number
   /** 這件工作不清楚時回去問過幾次（問給任務的人；問太多次就改問局長） */
   asks?: number
   /** 測試員寫的瀏覽器測試步驟 */
@@ -184,7 +186,7 @@ export interface Flow {
   pm: { qa: { q: string; a: string }[]; requirements?: string }
   sa: { qa: { q: string; a: string }[]; feedback: string[]; rev: number; plan?: { stack: string; summary: string; arch: string; flow: string } }
   /** 第 2 階段：整合分支和任務 */
-  dev?: { branch: string; tasks: DevTask[]; /** 小功能（照先後順序）和現在做到哪一個；舊資料沒有，整個專案當成一個 */ slices?: DevSlice[]; slice?: string; /** 重切時要給 SA 看的上一版和意見 */ sliceAsk?: string; /** 科長退件：看的是哪一版、第幾輪；pending＝還沒分下去修 */ review?: { sha: string; round: number; summary: string; issues: ChiefIssue[]; pending?: boolean }; spec?: boolean; design?: 'todo' | 'review' | 'approved'; /** 設計稿裡等局長選的版本（每題一行）；局長直接同意＝照設計師推薦 */ designChoices?: string[]; pr?: string }
+  dev?: { branch: string; tasks: DevTask[]; /** 小功能（照先後順序）和現在做到哪一個；舊資料沒有，整個專案當成一個 */ slices?: DevSlice[]; slice?: string; /** 重切時要給 SA 看的上一版和意見 */ sliceAsk?: string; /** 科長退件：看的是哪一版、第幾輪；pending＝還沒分下去修 */ review?: { sha: string; round: number; summary: string; issues: ChiefIssue[]; pending?: boolean }; spec?: boolean; design?: 'todo' | 'review' | 'approved'; /** 規格審查時補的假設（開工前另外審規格，請局長在 PR 確認） */ specNotes?: string[]; /** 設計稿裡等局長選的版本（每題一行）；局長直接同意＝照設計師推薦 */ designChoices?: string[]; pr?: string }
   change?: Change
   /** 之前做完的每一批（第一版、每次修改）和它的 PR */
   past?: { title: string; pr: string; done: string[] }[]

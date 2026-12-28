@@ -42,7 +42,9 @@ export interface DevCtx {
 export const ROLE_DIR: Record<DevRole, string> = { design: 'docs/design', db: 'db', be: 'server', fe: 'web', qa: 'docs/qa' }
 const ORDER: DevRole[] = ['db', 'be', 'fe', 'design']
 const MAX_CHECK = 3
-const MAX_ASK = 2 // 同一件工作回去問給任務的人幾次，還不清楚就問局長
+const MAX_ASK = 2
+/** 時間或步數用完時，同一件工作自動接著做幾次才問局長 */
+const AUTO_RESUME = 2 // 同一件工作回去問給任務的人幾次，還不清楚就問局長
 const MAX_SLICES = 8
 const MAX_REVIEW = 3 // 科長退件最多自動修幾輪
 const MAX_QA = 3 // 瀏覽器測試沒過，最多自動修幾輪
@@ -276,7 +278,8 @@ ${ch?.kind === 'bug' ? '- 一個 bug 就是一個小功能，不要為了它順�
 - blockedBy 寫真的要等的小功能是第幾個（從 1 開始），沒有就給空陣列。
 - accept 是驗收條件：從使用者的角度寫，看得到、測得到的結果，1～8 條。
 - demo 寫怎麼展示：打開哪一頁、按什麼、會看到什麼（沒畫面就寫呼叫哪支 API）。
-- 分工：db 做 db/（資料表、migration、種子資料），be 做 server/（API），fe 做 web/（畫面）。這個小功能用不到的角色就不要列。detail 寫具體要做什麼、交付什麼（條列）。
+- 分工：db 做 db/（資料表、migration、種子資料），be 做 server/（API），fe 做 web/（畫面）。這個小功能用不到的角色就不要列。
+- 資料很簡單的小專案（存一個 JSON 檔，或只有一兩張表、沒有 migration）整個專案都不要列 db，資料存取由 be 在 server/ 裡一起做；真的要用資料庫（多張表、關聯、migration）才分出 db。detail 寫具體要做什麼、交付什麼（條列）。
 - UI/UX 設計師會另外先做整個專案的線框。專案沒有畫面（例如純 API 或指令工具）就把 hasUI 設成 false。${ch ? '這次沒有新頁面、也沒有大改版面，一樣設成 false，前端照現有的畫面改。' : ''}
 - 用台灣繁體中文。
 
@@ -299,16 +302,43 @@ ${ch?.kind === 'bug' ? '- 一個 bug 就是一個小功能，不要為了它順�
     await Promise.all([spec(id), ...(d ? [design(id, d.id)] : [])])
   }
 
+  // ---------- 規格審查：開工前另外開一個 AI，只找規格的盲點，不寫程式（vault〈動工前先讓AI審規格〉） ----------
+  async function specReview(f: Flow, dir: string): Promise<{ fix: string[]; assume: string[] } | null> {
+    let text = ''
+    try { text = readFileSync(join(dir, 'docs/spec.md'), 'utf8') } catch { return null }
+    if (!text.trim()) return null
+    try {
+      const r = await c.askJSON<{ fix?: unknown; assume?: unknown }>(`你是「${f.dept}科」的規格審查員。資料庫和後端剛寫好 docs/spec.md，三個工程師等一下就要照著寫程式和測試。你只負責找規格的盲點，不寫程式。
+
+${context(f)}
+${f.dev!.slices ? `\n小功能和驗收條件：\n${slicesText(f.dev!.slices)}\n` : ''}
+docs/spec.md：
+${text.slice(0, 40000)}
+
+找這幾種問題：
+1. 說得不清楚、邊界沒定義，工程師只能自己猜的地方（例如空值、上限、時區、重複送出、刪掉之後）
+2. 照現在的寫法做，最可能「看起來正常、其實邏輯錯」的情況
+3. 只照這份規格寫測試，會「測試全過，但沒測到真正要的」的驗收條件
+4. 跟需求文件、小功能的驗收條件對不起來的地方
+只列真的會讓人做錯的，最多 8 條，小事不用列。規格寫得夠清楚就兩個陣列都給空的。
+
+只回一個 JSON：{"fix": ["規格要怎麼改（工程師自己就能決定的）"], "assume": ["需要做假設的地方：問題，以及你建議的最保守做法"]}`)
+      const list = (x: unknown) => (Array.isArray(x) ? x : []).filter((v): v is string => typeof v === 'string' && !!v.trim()).slice(0, 8).map(v => v.trim().slice(0, 400))
+      return { fix: list(r?.fix), assume: list(r?.assume) }
+    } catch { return null } // 審查失敗不擋開工
+  }
+
   // ---------- 資料庫＋後端訂規格（寫在整合分支上） ----------
-  async function spec(id: string) {
+  async function spec(id: string, notes = '') {
     const f = c.get(id)!, full = repoOf(f), branch = f.dev!.branch
     const dir = await c.ws.worktree(full, 'spec', branch)
     const mine = current(f).filter(t => t.role !== 'fe'), lead = mine[0] || current(f)[0], marked = mine.length ? mine : [lead]
-    const g = c.get(id)!; c.beat(g, { actor: 'db', kind: 'visit', target: 'be' }, 2e3); c.save(g) // 兩人湊在一起訂規格
+    const hasDb = f.dev!.tasks.some(t => t.role === 'db'), writers = hasDb ? '資料庫工程師和後端工程師' : '後端工程師'
+    const g = c.get(id)!; if (hasDb) c.beat(g, { actor: 'db', kind: 'visit', target: 'be' }, 2e3); c.save(g) // 兩人湊在一起訂規格
     const mark = (st: DevTask['status'], note?: string) => { for (const t of marked) patch(id, t.id, { status: st, note }) }
     const res = await slots.run(() => mark('queued', '排隊中（同時最多 2 個 AI 在跑）'), () => {
-      mark('coding', '資料庫和後端一起訂規格')
-      return ai(dir, `你們是「${f.dept}科」的資料庫工程師和後端工程師，現在一起訂規格，之後三個人（資料庫、後端、前端）會照規格，一個小功能一個小功能做。
+      mark('coding', notes ? '照規格審查的意見改規格' : hasDb ? '資料庫和後端一起訂規格' : '後端訂規格')
+      return ai(dir, `你${hasDb ? '們' : ''}是「${f.dept}科」的${writers}，現在${hasDb ? '一起' : ''}訂規格，之後${hasDb ? '三個人（資料庫、後端、前端）' : '後端和前端'}會照規格，一個小功能一個小功能做。
 
 ${context(f)}
 ${f.dev!.slices ? `\n小功能（照順序做）：\n${slicesText(f.dev!.slices)}\n` : ''}
@@ -316,18 +346,26 @@ ${f.dev!.slices ? `\n小功能（照順序做）：\n${slicesText(f.dev!.slices)
 ${f.dev!.tasks.filter(t => t.role !== 'design').map(t => `- ${ROLE_NAME[t.role]}「${t.title}」：${t.detail}`).join('\n')}
 
 請寫 docs/spec.md，內容：
-1. 目錄分工：db/ 資料庫、server/ 後端、web/ 前端、docs/design/ 設計（每個資料夾各自有自己的 package.json 和測試）
+1. 目錄分工：${hasDb ? 'db/ 資料庫、' : ''}server/ 後端${hasDb ? '' : '（資料存取也在這裡，不另外開 db/）'}、web/ 前端、docs/design/ 設計（每個資料夾各自有自己的 package.json 和測試）
 2. 資料表：每張表的欄位、型別、限制、關聯
 3. API：每支的方法、路徑、輸入、輸出（JSON 範例）、錯誤碼
 4. 前端會用到的資料格式
 5. 怎麼跑：每個資料夾的 npm test／npm run build
 6. 每個小功能各用到哪些資料表、API、頁面，和它的驗收條件
-${f.change ? 'docs/spec.md 已經有了：先讀完，只更新這次改到的部分，其他保留。修 bug 而且規格沒錯的話可以不改。\n' : ''}只寫 docs/spec.md（可以順便更新根目錄 README.md 的說明），不要寫程式。
+${f.change ? 'docs/spec.md 已經有了：先讀完，只更新這次改到的部分，其他保留。修 bug 而且規格沒錯的話可以不改。\n' : ''}${notes ? `\n規格審查員看過你們寫的 docs/spec.md，意見如下。照著改；要你們做假設的，選最保守的做法，寫進 docs/spec.md 的「## 假設（審規格時補的）」一節：\n${notes}\n\n` : ''}只寫 docs/spec.md（可以順便更新根目錄 README.md 的說明），不要寫程式。
 
 工作規則：不要 commit、不要 push。最後一行只輸出 JSON：{"tests": "none", "summary": "一句話"}`)
     })
     if (res.limit || !res.ok) { mark('todo', '等規格訂好'); return stuck(id, lead.id, res, '訂規格') }
-    const sha = await c.ws.commit(dir, f.dept || '', '資料庫、後端', '訂規格：docs/spec.md')
+    const sha = await c.ws.commit(dir, f.dept || '', '資料庫、後端', notes ? '訂規格：照規格審查的意見修改' : '訂規格：docs/spec.md')
+    if (!notes) { // 開工前另外找一個 AI 審規格，有意見就讓資料庫、後端改一次（只改一次，不會一直來回）
+      mark('coding', '規格審查中')
+      const r = await specReview(f, dir)
+      if (r && (r.fix.length || r.assume.length)) {
+        const h0 = c.get(id)!; h0.dev!.specNotes = r.assume.length ? r.assume : undefined; c.save(h0)
+        return spec(id, [...r.fix.map((x, i) => `${i + 1}. ${x}`), ...r.assume.map((x, i) => `假設 ${i + 1}：${x}`)].join('\n'))
+      }
+    }
     const h = c.get(id)!; h.dev!.spec = true; c.save(h)
     mark('todo', sha ? '規格訂好了' : '規格沒有變更')
     await kick(id)
@@ -675,6 +713,16 @@ ${report}
   // ---------- 卡住了：到交流區問局長 ----------
   function stuck(id: string, taskId: string, res: CodeResult, what: string) {
     const why = res.limit === 'time' ? `跑了 ${LIMITS.minutes} 分鐘還沒做完` : res.limit === 'turns' ? `用完 ${LIMITS.turns} 步還沒做完` : res.error || '出錯了'
+    const n = task(id, taskId)?.autoResumes || 0
+    // 只是時間或步數用完：同一件工作前 AUTO_RESUME 次自動接著做，不用問局長（2026-12-28 局長決定）
+    if (res.limit && n < AUTO_RESUME) {
+      patch(id, taskId, { status: 'failed', note: `${what}：${why}`, autoResumes: n + 1 })
+      setTimeout(() => { void Promise.resolve().then(() => resume(id, taskId, `上一次${why}，接著把剩下的做完，不要從頭來`)).catch(e => cardStuck(id, taskId, what, `${why}（自動繼續失敗：${(e as Error).message}）`)) }, 0)
+      return
+    }
+    cardStuck(id, taskId, what, why)
+  }
+  function cardStuck(id: string, taskId: string, what: string, why: string) {
     patch(id, taskId, { status: 'failed', note: `${what}：${why}` })
     const g = c.get(id)!, t = task(id, taskId)!
     c.beat(g, { actor: t.role, kind: 'lounge' })
@@ -788,13 +836,15 @@ ${context(f)}
     return next ? kick(id) : finish(id)
   }
 
-  // ---------- 收尾：每個小功能都合回整合分支了，請局長同意 push 並開 PR ----------
+  // ---------- 收尾：每個小功能都合回整合分支了，直接 push 並開 PR ----------
   async function finish(id: string) {
-    if (c.get(id)?.stage !== 'dev') return // 已經收尾過
+    const st = c.get(id)?.stage
+    if (st !== 'dev' && st !== 'pr-ask') return // 已經收尾過（pr-ask＝上次 push 失敗，再試一次）
     const g = c.get(id)!
     c.beat(g, { actor: 'sa', kind: 'lounge' })
-    c.cards(g, 'sa', [g.dev!.review ? `「${g.project}」照科長的意見改好了（第 ${g.dev!.review.round} 輪），後端跑過全部測試：\n${g.dev!.review.summary}\n\n要 push 更新 PR，請科長再看一次嗎？` : `「${g.project}」寫完了：${(g.dev!.slices || g.dev!.tasks).map(x => `「${x.title}」`).join('、')}都做完，後端跑過全部測試，已經合到 ${g.dev!.branch}。要 push 到 GitHub 並開 PR 給科長審嗎？`], 'approval', { action: 'push', auto: 'push' })
-    c.save({ ...g, stage: 'pr-ask' })
+    // 測試都過了就直接 push 開 PR，不用再問局長：開 PR 不等於合併，合併還是要局長同意（2026-12-28 局長決定）
+    c.save({ ...g, stage: 'pr-ask', busy: '正在 push 並開 PR…' })
+    try { await push(id) } finally { const h = c.get(id); if (h?.busy) c.save({ ...h, busy: undefined }) }
   }
   async function openPR(full: string, branch: string, title: string, body: string) {
     const r = await run('gh', ['pr', 'create', '--repo', full, '--base', 'main', '--head', branch, '--title', title, '--body', body], { timeout: 120000 })
@@ -807,7 +857,7 @@ ${context(f)}
     const r = await run('git', ['push', '-u', 'origin', branch], { cwd: c.ws.mainOf(full), timeout: 300000 })
     if (!r.ok) fail('push 失敗：' + (r.err || r.out).trim().slice(0, 300))
     const ch = f.change, title = ch ? `${ch.kind === 'bug' ? '修正' : '新增'}：${ch.title}` : `${f.project}：第一版`
-    const body = `${f.project}\n\n${ch ? `${ch.brief}\n\n` : ''}${f.dev!.slices ? slicesText(f.dev!.slices) : f.dev!.tasks.map(t => `- ${ROLE_NAME[t.role]}：${t.title}`).join('\n')}\n\n規格：docs/spec.md${taskOf(f, 'design') ? '\n設計：docs/design/' : ''}\n\n（專案開發局${f.dept}科自動開的 PR）`
+    const body = `${f.project}\n\n${ch ? `${ch.brief}\n\n` : ''}${f.dev!.slices ? slicesText(f.dev!.slices) : f.dev!.tasks.map(t => `- ${ROLE_NAME[t.role]}：${t.title}`).join('\n')}\n\n規格：docs/spec.md${taskOf(f, 'design') ? '\n設計：docs/design/' : ''}${f.dev!.specNotes?.length ? `\n\n規格審查時補的假設（寫在 docs/spec.md「假設」一節，請確認）：\n${f.dev!.specNotes.map(x => `- ${x}`).join('\n')}` : ''}\n\n（專案開發局${f.dept}科自動開的 PR）`
     const url = f.dev!.pr || await (c.openPR || openPR)(full, branch, title, body) // 已經開過就只要 push
     const g = c.get(id)!
     g.dev!.pr = url
