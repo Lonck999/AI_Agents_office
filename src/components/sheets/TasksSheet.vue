@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // 任務牆（點電視上方的招牌）：這個科所有案子的現況，和每個角色手上的任務
-import { computed, reactive, ref } from 'vue'
-import { api } from '../../runtime/api'
+import { computed } from 'vue'
+import ChangeBox from '../ChangeBox.vue'
 import { DEV_STATUS, ROLE_NAME, stageText } from '../../domain/flow'
 import type { Flow } from '../../domain/types'
 import { useOfficeStore } from '../../stores/office'
@@ -22,16 +22,6 @@ const progress = (dev: NonNullable<Flow['dev']>) => {
   return `${list.filter(x => x.status === 'done').length}/${list.length} ${dev.slices ? '個小功能' : ''}完成`
 }
 
-// 做完的專案：回報 bug、加功能
-const draft = reactive<Record<string, { kind: 'bug' | 'feature'; text: string }>>({})
-const sending = ref(''), err = reactive<Record<string, string>>({})
-function open(id: string, kind: 'bug' | 'feature') { draft[id] = { kind, text: draft[id]?.text || '' } }
-async function send(id: string) {
-  if (!store.isUnlocked) return office.openGate()
-  sending.value = id; delete err[id]
-  try { await api('/flow/change', { id, ...draft[id] }); delete draft[id]; office.toast('PM 收到了，有問題會到交流區問你') }
-  catch (e) { err[id] = (e as Error).message } finally { sending.value = '' }
-}
 </script>
 
 <template>
@@ -62,17 +52,7 @@ async function send(id: string) {
       </ul>
     </template>
     <p v-if="!f.dev?.tasks.length" class="hint">還沒分工：架構同意後，SA 會切成小功能，你同意切法後再分給大家。</p>
-    <template v-if="f.stage === 'pr' && !f.busy">
-      <div class="row">
-        <button class="btn" type="button" @click="open(f.id, 'bug')">回報 bug</button>
-        <button class="btn" type="button" @click="open(f.id, 'feature')">加功能</button>
-      </div>
-      <form v-if="draft[f.id]" class="newproj" @submit.prevent="send(f.id)">
-        <textarea v-model="draft[f.id].text" rows="3" maxlength="4000" :aria-label="draft[f.id].kind === 'bug' ? '回報 bug' : '加功能'" :placeholder="draft[f.id].kind === 'bug' ? '做了什麼、看到什麼、原本應該怎樣' : '想加什麼、為什麼需要'" />
-        <button class="btn primary" type="submit" :disabled="!!sending || !draft[f.id].text.trim()">{{ draft[f.id].kind === 'bug' ? '送出 bug' : '送出想加的功能' }}</button>
-        <p v-if="err[f.id]" class="ro err" role="alert">{{ err[f.id] }}</p>
-      </form>
-    </template>
+    <ChangeBox v-if="f.stage === 'pr' && !f.busy" :id="f.id" />
     <details v-if="f.past?.length" class="accept">
       <summary>之前做過的（{{ f.past.length }}）</summary>
       <ul><li v-for="(p, i) in f.past" :key="i"><a :href="p.pr" target="_blank" rel="noopener noreferrer">{{ p.title }}</a></li></ul>

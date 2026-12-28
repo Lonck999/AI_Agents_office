@@ -8,6 +8,7 @@ import type { FlowCard } from '../domain/types'
 import { useOfficeStore } from '../stores/office'
 import { useOffice } from '../composables/useOffice'
 
+defineProps<{ bare?: boolean }>() // bare：放在局長室總控台時不顯示自己的標題
 const store = useOfficeStore()
 const office = useOffice()
 const open = computed(() => openCards(store.flows))
@@ -36,7 +37,7 @@ const retry = (id: string) => api('/flow/retry', { id }).catch(e => { err.value 
 
 <template>
   <section v-if="open.length || done.length || busyFlows.length" class="fcards" aria-label="角色的問題">
-    <h4>找你的問題<template v-if="open.length">（{{ open.length }}）</template></h4>
+    <h4 v-if="!bare">找你的問題<template v-if="open.length">（{{ open.length }}）</template></h4>
     <p v-for="f in busyFlows" :key="f.id" class="ro" :class="{ err: f.error && !f.busy }">
       「{{ f.project }}」：{{ f.busy || f.error }}
       <button v-if="f.error && !f.busy" class="btn link-plain" type="button" @click="retry(f.id)">再試一次</button>

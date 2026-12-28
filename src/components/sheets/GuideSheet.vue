@@ -20,7 +20,7 @@ const localSteps: Step[] = [
   { t: '在佈告欄新建專案', d: '一樓交流區的佈告欄按「新建專案」，寫名稱和說明。旁邊的分類企鵝會問你幾個問題、決定科室，你確認後才在 GitHub 建私人 repo 和第一張卡。工作科的 PM、SA 有問題會到交流區找你，架構圖放在 2F 會議室。', btn: '打開佈告欄', fn: () => office.openBoard() },
   { t: '照任務牆做事', d: '專案的步驟會依截止日排成 SS 到 C 掛在任務牆，越急賞金越多。做完按「完成」，GitHub 上的卡也會改成完成。', btn: '打開任務牆', fn: () => office.openWall() },
   { t: '讓科長看 PR', d: '每個科室樓層都有科長。點科長綁上這個科室的 repo，他每小時會用你的 AI 做 Code Review，沒問題才請你同意合併。' },
-  { t: '局長室', d: '二樓局長室看各科長的狀況、設門禁密碼。閒置 15 分鐘會自動上鎖。', btn: '去局長室', fn: () => office.openMine() },
+  { t: '局長室總控台', d: '畫面下方的「局長室」：等你決定的事、每個專案做到哪、開新專案、回報 bug 或加功能都在這裡。科長、AI、門禁這些設定收在最下面的「其他設定」。', btn: '去局長室', fn: () => office.openMine() },
 ]
 const steps: Step[] = isLocal.value ? localSteps : host
   ? [

@@ -5,7 +5,7 @@ import type { Project, StepStatus } from '../../domain/types'
 import { useOffice } from '../../composables/useOffice'
 import { useOfficeStore } from '../../stores/office'
 import { githubReady, isLocal, openSetup, syncNow, syncState } from '../../composables/useLocal'
-import { api } from '../../runtime/api'
+import NewProject from '../NewProject.vue'
 
 const office = useOffice()
 const store = useOfficeStore()
@@ -21,22 +21,7 @@ const news = computed(() => open.value.map(p => ({ p, s: projectStatus(p.steps) 
   .sort((a, b) => (a.s.due || '9').localeCompare(b.s.due || '9')))
 const expanded = ref<string | null>(null)
 
-const adding = ref(false)
-const name = ref('')
-const desc = ref('')
-// 本機版連好 GitHub：只填名稱和說明，交給佈告欄旁的分類（企鵝）問完再決定科室、建 repo
 const err = ref('')
-const busy = ref(false)
-async function add() {
-  if (!store.isUnlocked) return office.openGate()
-  busy.value = true
-  err.value = await store.addProject(name.value, desc.value, false)
-  busy.value = false
-  if (err.value) return
-  if (githubReady.value) { office.toast(`「${name.value.trim()}」貼上佈告欄了，分類企鵝在想要問你什麼`); api('/flow/start', {}).catch(() => {}) }
-  else office.toast(`「${name.value.trim()}」貼上佈告欄了`)
-  name.value = ''; desc.value = ''; adding.value = false
-}
 
 const armed = ref('') // 結案要按兩次
 async function close(p: Project) {
@@ -113,16 +98,7 @@ function span(p: Project) {
     </ul>
     <p v-else class="ro">還沒有進行中的專案。</p>
 
-    <form v-if="adding" class="newproj" @submit.prevent="add">
-      <input v-model="name" maxlength="30" placeholder="專案名稱，例如：零用金系統" aria-label="專案名稱" required>
-      <textarea v-model="desc" maxlength="300" rows="3" placeholder="專案說明：要做什麼、做到什麼程度算完成" aria-label="專案說明" required />
-      <p v-if="githubReady" class="ro">貼上後，佈告欄旁的分類企鵝會問你幾個問題、決定科室，再幫你建 GitHub repo。</p>
-      <div class="row">
-        <button class="btn" type="button" @click="adding = false; err = ''">取消</button>
-        <button class="btn primary" type="submit" :disabled="busy || !name.trim() || !desc.trim()">貼上佈告欄</button>
-      </div>
-    </form>
-    <button v-else class="btn primary block" type="button" @click="adding = true">＋ 新建專案</button>
+    <NewProject />
     <p v-if="err" class="ro err" role="alert">{{ err }}</p>
 
     <template v-if="closed.length">

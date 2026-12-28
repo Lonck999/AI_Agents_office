@@ -50,3 +50,8 @@
     padding: 8px 10px;
   }
 }
+
+// 局長室總控台（本機版）
+.console-flow { border: 1px solid rgba(255, 255, 255, .12); border-radius: 10px; padding: 8px 10px; margin: 6px 0;
+  p { margin: 2px 0; } .ro { margin-left: 6px; } .row { flex-wrap: wrap; gap: 6px; margin-top: 6px; } }
+.console-more { margin-top: 14px; > summary { cursor: pointer; font-weight: 600; padding: 6px 0; } }
