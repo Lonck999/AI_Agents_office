@@ -49,7 +49,7 @@ describe('第 2 階段的小工具', () => {
 })
 
 /** 假的 AI、假的跑測試、真的本機 git */
-function office(opts: { reject?: boolean; /** 只有一個純後端的小功能 */ one?: boolean; /** 只有一個有畫面的小功能 */ ui?: boolean; /** 修改時先回問一次；answer 是被問的人的回答（沒有＝要問局長） */ ask?: { answer?: string }; /** 設計稿留了 A／B 兩版等局長選 */ choices?: boolean } = {}) {
+function office(opts: { reject?: boolean; /** 只有一個純後端的小功能 */ one?: boolean; /** 只有一個有畫面的小功能 */ ui?: boolean; /** 修改時先回問一次；answer 是被問的人的回答（沒有＝要問局長） */ ask?: { answer?: string }; /** 設計稿留了 A／B 兩版等局長選 */ choices?: boolean; /** 規格審查有意見 */ specReview?: boolean; /** 這個角色第一次時間用完（幾次） */ limit?: { role: string; times: number } } = {}) {
   const d = mkdtempSync(join(tmpdir(), 'office-dev-'))
   const remote = join(d, 'remote.git'), seed = join(d, 'seed')
   execFileSync('git', ['init', '-q', '--bare', '-b', 'main', remote])
@@ -66,6 +66,7 @@ function office(opts: { reject?: boolean; /** 只有一個純後端的小功能 
   // 假的 AI：在自己的資料夾寫一個檔案，回報測試通過；後端比資料庫早做完自己的部分（要等）
   const coder = async (dir: string, prompt: string): Promise<CodeResult> => {
     full.push(prompt); if (broken) { broken = false; return { ok: false, text: '', turns: 0, error: '斷線' } }
+    if (opts.limit && basename(dir) === opts.limit.role && opts.limit.times > 0 && !prompt.includes('請只讀程式碼驗收')) { opts.limit.times--; return { ok: false, text: '', turns: 50, limit: 'time' } as CodeResult }
     running++; maxRunning = Math.max(maxRunning, running); prompts.push(basename(dir) + ':' + prompt.slice(0, 40))
     const who = basename(dir)
     await sleep(who === 'db' ? 30 : 5)
@@ -87,7 +88,7 @@ function office(opts: { reject?: boolean; /** 只有一個純後端的小功能 
     get: () => structuredClone(flow), save: f => { flow = structuredClone(f) }, project: () => proj, config: () => ({}),
     beat: (f, b) => { f.beats.push({ id: rid(), at: '', dept: '工作', ...b } as Beat) },
     cards: (f, from, texts, kind = 'question', extra = {}) => { for (const text of texts) f.cards.push({ id: rid(), flowId: f.id, dept: '工作', from, kind, text, status: 'open', at: '', round: 'r', ...extra } as FlowCard) },
-    askJSON: async <T,>(p: string) => (p.includes('回來問你') ? (opts.ask?.answer ? { answer: opts.ask.answer, unsure: false } : { unsure: true, why: '要局長決定按鈕行為' }) : p.includes('要交給誰修') ? { role: 'be' } : opts.ui ? { hasUI: true, slices: [{ title: '記一筆', accept: ['看得到剛記的'], tasks: [{ role: 'be', title: 'API' }, { role: 'fe', title: '畫面' }] }] } : { hasUI: !opts.one, slices: opts.one ? [{ title: 'API', accept: ['會動'], tasks: [{ role: 'be', title: 'API' }] }] : [
+    askJSON: async <T,>(p: string) => (p.includes('規格審查員') ? (opts.specReview ? { fix: ['空清單要顯示什麼沒寫'], assume: ['日期一律用台北時間'] } : { fix: [], assume: [] }) : p.includes('回來問你') ? (opts.ask?.answer ? { answer: opts.ask.answer, unsure: false } : { unsure: true, why: '要局長決定按鈕行為' }) : p.includes('要交給誰修') ? { role: 'be' } : opts.ui ? { hasUI: true, slices: [{ title: '記一筆', accept: ['看得到剛記的'], tasks: [{ role: 'be', title: 'API' }, { role: 'fe', title: '畫面' }] }] } : { hasUI: !opts.one, slices: opts.one ? [{ title: 'API', accept: ['會動'], tasks: [{ role: 'be', title: 'API' }] }] : [
       { title: '記一筆', delivers: '可以記帳', demo: '首頁按新增', accept: ['看得到剛記的'], blockedBy: [], tasks: [{ role: 'db', title: '資料表' }, { role: 'be', title: 'API' }, { role: 'fe', title: '畫面' }] },
       { title: '月報', delivers: '看總額', demo: '打開月報', accept: ['總額正確'], blockedBy: [1], tasks: [{ role: 'be', title: '月報 API' }, { role: 'fe', title: '月報畫面' }] },
       { title: '匯出', delivers: '下載 CSV', demo: 'GET /export', accept: ['拿到 CSV'], blockedBy: [2], tasks: [{ role: 'be', title: '匯出 API' }] },
@@ -122,7 +123,7 @@ describe('不清楚就回去問給任務的人', () => {
     expect(full.some(x => x.includes('你回去問了科長：按鈕要不要停用？') && x.includes('科長的回答：照規格，空白時按鈕不停用'))).toBe(true)
     expect(ask).toBeUndefined() // askJSON 不經過 coder
     expect(flow().cards.some(c => c.text.includes('不清楚'))).toBe(false)
-    expect(flow().stage).toBe('pr-ask')
+    expect(flow().stage).toBe('pr')
   })
   it('被問的人也要局長決定：才到交流區問局長，局長回覆後接著修', async () => {
     const { flow } = await setup({})
@@ -134,11 +135,11 @@ describe('不清楚就回去問給任務的人', () => {
 })
 
 describe('第 2 階段整段（假的 AI、本機 git）', () => {
-  it('科長退件：照檔案分給對應的人修、重新測過、問過局長才 push；退太多次就先問', async () => {
+  it('科長退件：照檔案分給對應的人修、重新測過、重新測過就直接 push；退太多次就先問', async () => {
     const { dev, flow, ws, remote, full, count } = office({ one: true })
     const git = (...a: string[]) => execFileSync('git', a, { encoding: 'utf8' }).trim()
     const sha = () => git('-C', remote, 'rev-parse', 'feat/office-1')
-    await dev.start('p1'); await dev.approveSlices('p1'); await dev.push('p1')
+    await dev.start('p1'); await dev.approveSlices('p1') // 做完直接 push 開 PR
     expect(flow()).toMatchObject({ stage: 'pr', dev: { pr: 'https://github.com/o/r/pull/1' } })
     const report = (body: string) => ({ id: 'o/r#1', url: flow().dev!.pr, sha: sha(), verdict: { ok: false, summary: '有問題', issues: [{ path: 'server/a.js', line: 3, body }, { path: 'README.md', body: '說明過時' }] } }) as ChiefReport
 
@@ -154,10 +155,8 @@ describe('第 2 階段整段（假的 AI、本機 git）', () => {
       const p = full.filter(x => x.includes(`沒擋空值${round}`))
       expect(p.length).toBe(1)
       expect(p[0]).toContain('後端工程師'); expect(p[0]).toContain('這次可以改 README.md'); expect(p[0]).not.toContain('現在做的小功能')
-      expect(flow().stage).toBe('pr-ask')
-      expect(flow().cards.filter(c => c.action === 'push').at(-1)!.text).toContain(`第 ${round} 輪`)
-      expect(sha()).toBe(before) // 局長還沒同意，不會自己 push
-      await dev.push('p1')
+      expect(flow().stage).toBe('pr') // 測試過了直接 push 更新 PR，不用再問局長（2026-12-28）
+      expect(flow().cards.some(c => c.action === 'push')).toBe(false)
       expect(sha()).not.toBe(before)
     }
     expect(git('-C', remote, 'ls-tree', '--name-only', 'feat/office-1')).toContain('hand.txt')
@@ -168,7 +167,7 @@ describe('第 2 階段整段（假的 AI、本機 git）', () => {
   }, 60000)
   it('修到一半卡住：科長的意見還在，繼續時會帶著', async () => {
     const { dev, flow, full, fail: failNext } = office({ one: true })
-    await dev.start('p1'); await dev.approveSlices('p1'); await dev.push('p1')
+    await dev.start('p1'); await dev.approveSlices('p1') // 做完直接 push 開 PR
     dev.receiveReview('p1', { sha: 'x', verdict: { ok: false, summary: '漏了權限檢查', issues: [] } } as unknown as ChiefReport)
     failNext()
     await dev.fixReview('p1')
@@ -176,7 +175,7 @@ describe('第 2 階段整段（假的 AI、本機 git）', () => {
     expect(card.action).toBe('continue'); expect(flow().stage).toBe('dev')
     await dev.resume('p1', card.taskId!, '看 middleware')
     expect(full.filter(x => x.includes('漏了權限檢查')).at(-1)).toContain('看 middleware')
-    expect(flow().stage).toBe('pr-ask')
+    expect(flow().stage).toBe('pr')
     expect(flow().dev!.tasks.some(t => t.fixing)).toBe(false)
   }, 30000)
   it('設計驗收一直沒過：3 次就停下來問局長，不會自己一直重驗或往下做', async () => {
@@ -187,7 +186,7 @@ describe('第 2 階段整段（假的 AI、本機 git）', () => {
     expect(flow().cards.filter(c => c.action === 'continue').length).toBe(1)
     expect(flow().dev!.slices!.map(x => x.status)).toEqual(['doing', 'todo', 'todo'])
   }, 30000)
-  it('切小功能給局長同意 → 訂規格＋設計 → 一個小功能一輪（寫、串接、自我檢查、驗收、整合測試）→ 請局長同意 push', async () => {
+  it('切小功能給局長同意 → 訂規格＋設計 → 一個小功能一輪（寫、串接、自我檢查、驗收、整合測試）→ 直接 push 開 PR', async () => {
     const { dev, flow, ws, prompts, full, verified, count } = office()
     await dev.start('p1')
     expect(flow().cards.find(c => c.action === 'slices')!.text).toContain('2. 月報（等第 1 個）')
@@ -237,8 +236,9 @@ describe('第 2 階段整段（假的 AI、本機 git）', () => {
     expect(flow().cards.filter(c => c.action === 'qa').length).toBe(2)
     expect(() => execFileSync('git', ['-C', ws.mainOf('o/r'), 'merge-base', '--is-ancestor', 'feat/web', 'feat/office-1'])).not.toThrow()
     expect(flow().dev!.tasks.every(t => t.status === 'done')).toBe(true)
-    expect(flow().stage).toBe('pr-ask')
-    expect(flow().cards.filter(c => c.action === 'push').length).toBe(1) // 只收尾一次
+    expect(flow().stage).toBe('pr')
+    expect(count().opened).toBe(1) // 只收尾一次，直接開 PR
+    expect(flow().cards.some(c => c.action === 'push')).toBe(false)
     // AI 每次都說 pass，但後端自己跑沒過 → 帶著測試輸出退回去改
     expect(verified.filter(x => x === 'be:server').length).toBeGreaterThanOrEqual(2)
     expect(full.some(p => p.includes('1 failed'))).toBe(true)
@@ -276,7 +276,7 @@ describe('第 2 階段整段（假的 AI、本機 git）', () => {
     expect(full.some(p => p.includes('還是不行') && p.includes('看按鈕的 click') && p.includes('後端工程師'))).toBe(true)
     expect(qa().length).toBe(4)
     await dev.qaResult('p1', id, true)
-    expect(flow().stage).toBe('pr-ask')
+    expect(flow().stage).toBe('pr')
     expect(flow().dev!.tasks.find(t => t.id === id)).toMatchObject({ status: 'done', role: 'qa' })
     await expect(dev.qaResult('p1', id, true)).rejects.toThrow('不是現在要測的')
   }, 30000)
@@ -318,5 +318,41 @@ describe('設計稿有 A／B 兩版等局長選（#14）', () => {
     expect(flow().cards.find(c => c.action === 'design')!.text).not.toContain('要你選版本')
     expect(flow().dev!.designChoices).toBeUndefined()
     expect(full.some(p => p.includes('照設計師推薦的版本做'))).toBe(false)
+  }, 30000)
+})
+
+describe('開工前審規格、小專案不分資料庫、卡住自動繼續（2026-12-28）', () => {
+  it('規格審查有意見：資料庫、後端照意見改一次規格，假設記下來給局長在 PR 確認', async () => {
+    const { dev, flow, full } = office({ one: true, specReview: true })
+    await dev.start('p1'); await dev.approveSlices('p1')
+    const fixes = full.filter(p => p.includes('規格審查員看過你們寫的'))
+    expect(fixes.length).toBe(1) // 只改一次，不會一直來回
+    expect(fixes[0]).toContain('1. 空清單要顯示什麼沒寫'); expect(fixes[0]).toContain('假設 1：日期一律用台北時間')
+    expect(flow().dev!.specNotes).toEqual(['日期一律用台北時間'])
+    expect(flow().stage).toBe('pr')
+  }, 30000)
+  it('規格審查沒意見：不用改，直接開工', async () => {
+    const { dev, flow, full } = office({ one: true })
+    await dev.start('p1'); await dev.approveSlices('p1')
+    expect(full.some(p => p.includes('規格審查員看過'))).toBe(false)
+    expect(flow().dev!.specNotes).toBeUndefined()
+  }, 30000)
+  it('沒有資料庫角色的小專案：後端自己訂規格，資料存取放 server/', async () => {
+    const { dev, full } = office({ one: true })
+    await dev.start('p1'); await dev.approveSlices('p1')
+    const spec = full.find(p => p.includes('請寫 docs/spec.md'))!
+    expect(spec).toContain('你是「工作科」的後端工程師'); expect(spec).toContain('資料存取也在這裡，不另外開 db/')
+  }, 30000)
+  it('時間用完：前 2 次自動接著做，不開卡片；第 3 次才問局長', async () => {
+    const a = office({ one: true, limit: { role: 'be', times: 2 } })
+    await a.dev.start('p1'); await a.dev.approveSlices('p1')
+    for (let i = 0; i < 100 && a.flow().stage !== 'pr'; i++) await sleep(20)
+    expect(a.flow().cards.some(c => c.action === 'continue')).toBe(false)
+    expect(a.flow().stage).toBe('pr')
+    expect(a.full.some(p => p.includes('接著把剩下的做完'))).toBe(true)
+    const b = office({ one: true, limit: { role: 'be', times: 3 } })
+    await b.dev.start('p1'); await b.dev.approveSlices('p1')
+    for (let i = 0; i < 100 && !b.flow().cards.some(c => c.action === 'continue'); i++) await sleep(20)
+    expect(b.flow().cards.filter(c => c.action === 'continue').length).toBe(1)
   }, 30000)
 })

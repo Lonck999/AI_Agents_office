@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { reviewPrompt, testDirs } from './chief.ts'
+import { mergeVerdicts, reviewPrompt, securityPrompt, testDirs } from './chief.ts'
 
 describe('科長審 PR 的提示', () => {
   const pr = { number: 1, title: 't', headRefName: 'a', baseRefName: 'main', author: null, body: '做月報' }
@@ -46,4 +46,23 @@ describe('testDirs：沒設 CI 時要跑測試的資料夾（#16）', () => {
     expect(testDirs(mk({ 'package.json': pkg(), 'server/package.json': pkg('node --test'), 'web/package.json': pkg('vitest run'), 'docs/a.md': 'x', 'db/package.json': pkg('echo "Error: no test specified" && exit 1') }))).toEqual(['server', 'web'])
   })
   it('都沒有就回空陣列', () => { expect(testDirs(mk({ 'README.md': 'x' }))).toEqual([]) })
+})
+
+describe('資安角度另外審一次（2026-12-28）', () => {
+  const pr = { number: 1, title: 't' }
+  it('提示只看資安：權限、輸入、金鑰、對外、套件', () => {
+    const p = securityPrompt('工作', 'o/r', pr, '+x', false)
+    for (const w of ['權限', '後端沒有自己再驗一次', '金鑰', 'CORS', '相依套件']) expect(p).toContain(w)
+    expect(p).toContain('"kind": "security"')
+  })
+  it('兩路合起來：任一路有問題就不過，資安的問題標 security', () => {
+    const ok = { ok: true, summary: '沒問題', issues: [] }
+    const bad = { ok: false, summary: '有洞', issues: [{ path: 'server/a.js', line: 3, body: '密碼寫死' }] }
+    expect(mergeVerdicts(ok, ok)).toMatchObject({ ok: true })
+    const m = mergeVerdicts(ok, bad)
+    expect(m.ok).toBe(false)
+    expect(m.issues[0]).toMatchObject({ kind: 'security', body: '資安：密碼寫死' })
+    expect(m.summary).toContain('資安角度：有洞')
+    expect(mergeVerdicts(ok, null)).toMatchObject({ ok: true, summary: expect.stringContaining('資安角度沒審成') })
+  })
 })
