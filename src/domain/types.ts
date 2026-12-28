@@ -182,7 +182,7 @@ export interface Flow {
   pm: { qa: { q: string; a: string }[]; requirements?: string }
   sa: { qa: { q: string; a: string }[]; feedback: string[]; rev: number; plan?: { stack: string; summary: string; arch: string; flow: string } }
   /** 第 2 階段：整合分支和任務 */
-  dev?: { branch: string; tasks: DevTask[]; /** 小功能（照先後順序）和現在做到哪一個；舊資料沒有，整個專案當成一個 */ slices?: DevSlice[]; slice?: string; /** 重切時要給 SA 看的上一版和意見 */ sliceAsk?: string; /** 科長退件：看的是哪一版、第幾輪；pending＝還沒分下去修 */ review?: { sha: string; round: number; summary: string; issues: ChiefIssue[]; pending?: boolean }; spec?: boolean; design?: 'todo' | 'review' | 'approved'; pr?: string }
+  dev?: { branch: string; tasks: DevTask[]; /** 小功能（照先後順序）和現在做到哪一個；舊資料沒有，整個專案當成一個 */ slices?: DevSlice[]; slice?: string; /** 重切時要給 SA 看的上一版和意見 */ sliceAsk?: string; /** 科長退件：看的是哪一版、第幾輪；pending＝還沒分下去修 */ review?: { sha: string; round: number; summary: string; issues: ChiefIssue[]; pending?: boolean }; spec?: boolean; design?: 'todo' | 'review' | 'approved'; /** 設計稿裡等局長選的版本（每題一行）；局長直接同意＝照設計師推薦 */ designChoices?: string[]; pr?: string }
   change?: Change
   /** 之前做完的每一批（第一版、每次修改）和它的 PR */
   past?: { title: string; pr: string; done: string[] }[]

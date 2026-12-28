@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { activeProjects, along, legAt, legsTotal, openCards, sorterAlert, hasTeam, teamSize, currentTask, roleIcon, wallTasks } from './flow'
+import { designChoices, activeProjects, along, legAt, legsTotal, openCards, sorterAlert, hasTeam, teamSize, currentTask, roleIcon, wallTasks } from './flow'
 import { chairOut, legsFor, SEAT, ELEV, LOBBY_SPOT } from '../three/team'
 import type { Beat, DevTask, Flow } from './types'
 
@@ -87,5 +87,16 @@ describe('activeProjects', () => {
     const flows = [fl('a', '工作'), fl('b', '工作'), fl('c', '家庭'), fl('d')]
     expect(activeProjects(flows, [{ id: 'a', status: 'open' }, { id: 'b', status: 'closed' }], '工作')).toBe(1)
     expect(activeProjects(flows, [], '家庭')).toBe(1)
+  })
+})
+
+describe('designChoices：設計稿等局長選的題目（#14）', () => {
+  it('只取「## 待局長選」那一節、編號開頭的行', () => {
+    const md = '# 設計\n\n## 待局長選\n說明文字\n1. 標題：A 是…；B 是…（推薦 A）\n2、按鈕：A／B\n\n## 已選定\n1. 顏色：局長選 B\n'
+    expect(designChoices(md)).toEqual(['1. 標題：A 是…；B 是…（推薦 A）', '2、按鈕：A／B'])
+  })
+  it('在最後一節也抓得到；沒有這一節回空陣列', () => {
+    expect(designChoices('## 頁面\n- 首頁\n## 待局長選\n1. X：A／B')).toEqual(['1. X：A／B'])
+    expect(designChoices('# 設計\n## 頁面\n1. 首頁')).toEqual([])
   })
 })

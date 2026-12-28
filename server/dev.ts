@@ -9,9 +9,9 @@
 //   - 有畫面的小功能合起來、測試過了之後，測試員照驗收條件寫瀏覽器測試步驟；遙控用的 Claude Code 照著點，結果交回來
 //     （AI 辦公室的沙盒裡開不了瀏覽器，所以瀏覽器那一步不在這裡跑）；沒過就交給負責的人修，最多 3 輪
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { ROLE_NAME } from '../src/domain/flow.ts'
+import { designChoices, ROLE_NAME } from '../src/domain/flow.ts'
 import type { Beat, ChiefIssue, ChiefReport, DevRole, DevSlice, DevTask, Flow, FlowCard, FlowRole, Project, QaPlan } from '../src/domain/types.ts'
 import type { Config } from './config.ts'
 import { code, LIMITS, type CodeResult } from './coder.ts'
@@ -334,6 +334,8 @@ ${f.change ? 'docs/spec.md 已經有了：先讀完，只更新這次改到的�
   }
 
   // ---------- 設計：頁面清單、流程、HTML 線框 → 交流區給局長同意 ----------
+  /** 設計稿裡等局長選的版本（docs/design/README.md 的「## 待局長選」，每題一行）；沒有就回空陣列 */
+  const choicesIn = (dir: string) => { try { return designChoices(readFileSync(join(dir, 'docs/design/README.md'), 'utf8')) } catch { return [] } }
   async function design(id: string, taskId: string, feedback = '') {
     const f = c.get(id)!, full = repoOf(f), t = task(id, taskId)!
     const dir = await c.ws.worktree(full, 'design', f.dev!.branch)
@@ -348,18 +350,20 @@ ${f.dev!.slices ? `\n之後會照這些小功能一個一個做，線框要標�
 ${f.change ? 'docs/design/ 已經有上一版：在上面加這次的部分，其他保留。\n' : ''}請在 docs/design/ 做：
 1. README.md：頁面清單、每頁的用途和主要元件、操作流程（可以用 Mermaid）
 2. index.html：一個檔案的可點擊線框原型（純 HTML＋CSS＋少量 JS，不要外部資源、不要連網路），各頁之間可以切換，標出按鈕、表單、錯誤和空狀態
-3. 需求文件的未決事項裡註明「交給設計師」的畫面問題：各做 2 種版本放進線框讓局長比較，在 README.md 列出差別
-只動 docs/design/。
+3. 需求文件的未決事項裡註明「交給設計師」的畫面問題：各做 A、B 兩種版本放進線框讓局長比較。README.md 加一節「## 待局長選」，每題一行，格式：「1. 題目：A 是…；B 是…（推薦 A：理由）」。沒有要選的就不要寫這一節
+${feedback ? '4. 局長的意見裡選了版本的題目：線框只留選定的版本、刪掉另一版，把那一題從「## 待局長選」移到「## 已選定」，寫明局長選了哪一版\n' : ''}只動 docs/design/。
 
 ${rules('design')}`)
     })
     if (res.limit || !res.ok) return stuck(id, taskId, res, '設計')
     const sha = await c.ws.commit(dir, f.dept || '', '設計', feedback ? '設計：照意見修改' : '設計：頁面、流程、線框')
     patch(id, taskId, { status: 'waiting', note: '等局長同意設計', files: sha ? await c.ws.changed(dir) : t.files })
-    const g = c.get(id)!
+    const g = c.get(id)!, choices = choicesIn(dir)
     g.dev!.design = 'review'
+    g.dev!.designChoices = choices.length ? choices : undefined
     c.beat(g, { actor: 'design', kind: 'lounge' })
-    c.cards(g, 'design', [`「${f.project}」的設計${feedback ? '改好了' : '好了'}（頁面清單、流程和可以點的線框）。請到 2F 會議室看，沒問題按「同意設計」，要改就回覆意見。`], 'approval', { action: 'design', taskId })
+    const ask = choices.length ? `\n\n有 ${choices.length} 題要你選版本：\n${choices.join('\n')}\n回覆選哪一版（例如「1A、2B」），設計師改好再給你看；直接按「同意設計」＝全部照設計師推薦的版本。` : ''
+    c.cards(g, 'design', [`「${f.project}」的設計${feedback ? '改好了' : '好了'}（頁面清單、流程和可以點的線框）。請到 2F 會議室看，沒問題按「同意設計」，要改就回覆意見。${ask}`], 'approval', { action: 'design', taskId })
     c.save(g)
   }
   function approveDesign(id: string, taskId: string) {
@@ -429,9 +433,10 @@ ${rules('design')}`)
       }
     }
     const designNote = early ? '\n設計稿還沒被局長同意：這次先不要做畫面，只做資料、狀態、API client 這些不用畫面的部分。' : ''
+    const picked = role === 'fe' && !early && f.dev!.designChoices?.length ? '設計稿「待局長選」的題目，局長同意照設計師推薦的版本做，另一版不要做，也不用再問。' : ''
     const what = part === 'own'
-      ? (split ? `這次先做「不需要${dep}」的部分（${dep}還在做）；需要串接${dep}的地方先留介面或假資料，標 TODO。${designNote}` : `把這件工作完整做完，附上測試。${role === 'fe' && taskOf(f, 'design') ? '照 docs/design/ 做畫面。' : ''}`)
-      : `${dep}做完了，他的分支已經合進你的資料夾。現在把需要串接${dep}的部分接上，拿掉假資料和 TODO，附上測試。${role === 'fe' ? '設計稿已同意，照 docs/design/ 做畫面。' : ''}`
+      ? (split ? `這次先做「不需要${dep}」的部分（${dep}還在做）；需要串接${dep}的地方先留介面或假資料，標 TODO。${designNote}` : `把這件工作完整做完，附上測試。${role === 'fe' && taskOf(f, 'design') ? '照 docs/design/ 做畫面。' + picked : ''}`)
+      : `${dep}做完了，他的分支已經合進你的資料夾。現在把需要串接${dep}的部分接上，拿掉假資料和 TODO，附上測試。${role === 'fe' ? '設計稿已同意，照 docs/design/ 做畫面。' + picked : ''}`
     const res = await slots.run(() => patch(id, taskId, { status: 'queued', note: '排隊中（同時最多 2 個 AI 在跑）' }), () => {
       patch(id, taskId, { status: 'coding', note: part === 'own' ? '寫自己的部分' : `串接${dep}`, startedAt: t.startedAt || now() })
       return ai(dir, `你是「${f.dept}科」的${ROLE_NAME[role]}工程師。

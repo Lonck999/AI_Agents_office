@@ -49,7 +49,7 @@ describe('第 2 階段的小工具', () => {
 })
 
 /** 假的 AI、假的跑測試、真的本機 git */
-function office(opts: { reject?: boolean; /** 只有一個純後端的小功能 */ one?: boolean; /** 只有一個有畫面的小功能 */ ui?: boolean; /** 修改時先回問一次；answer 是被問的人的回答（沒有＝要問局長） */ ask?: { answer?: string } } = {}) {
+function office(opts: { reject?: boolean; /** 只有一個純後端的小功能 */ one?: boolean; /** 只有一個有畫面的小功能 */ ui?: boolean; /** 修改時先回問一次；answer 是被問的人的回答（沒有＝要問局長） */ ask?: { answer?: string }; /** 設計稿留了 A／B 兩版等局長選 */ choices?: boolean } = {}) {
   const d = mkdtempSync(join(tmpdir(), 'office-dev-'))
   const remote = join(d, 'remote.git'), seed = join(d, 'seed')
   execFileSync('git', ['init', '-q', '--bare', '-b', 'main', remote])
@@ -70,6 +70,7 @@ function office(opts: { reject?: boolean; /** 只有一個純後端的小功能 
     const who = basename(dir)
     await sleep(who === 'db' ? 30 : 5)
     if (who === 'spec') { mkdirSync(join(dir, 'docs'), { recursive: true }); writeFileSync(join(dir, 'docs/spec.md'), '# spec') }
+    else if (who === 'design' && opts.choices) { mkdirSync(join(dir, 'docs/design'), { recursive: true }); writeFileSync(join(dir, 'docs/design/README.md'), '# 設計\n\n## 待局長選\n1. 過期怎麼標：A 是整列紅底；B 是只有日期變紅（推薦 B：比較不吵）\n\n## 頁面\n- 首頁\n') }
     else if (prompt.includes('科」的測試員')) { running--; return { ok: true, text: '看完了\n{"start": [{"dir": "server", "script": "dev", "port": 3000}, {"dir": "web", "script": "dev", "port": 5173}], "url": "http://localhost:5173/", "steps": [{"do": "按「新增」", "expect": "看到剛記的那筆"}]}', turns: 1 } }
     else if (opts.ask && prompt.includes('照下面的意見修改') && !prompt.includes('你回去問了')) { running--; return { ok: true, text: '意見前後矛盾\n{"ask": "按鈕要不要停用？"}', turns: 1 } }
     else if (prompt.includes('請只讀程式碼驗收')) { running--; reviews++; return { ok: true, text: reviews === 1 || opts.reject ? '{"ok": false, "summary": "少了空清單提示"}' : '{"ok": true, "summary": ""}', turns: 1 } } // 第一次驗收退回
@@ -199,7 +200,7 @@ describe('第 2 階段整段（假的 AI、本機 git）', () => {
     const byRole = () => Object.fromEntries(flow().dev!.tasks.filter(t => !t.slice || t.slice === flow().dev!.slice).map(t => [t.role, t.status]))
     const sliceStatus = () => flow().dev!.slices!.map(x => x.status)
     expect(byRole()).toMatchObject({ db: 'done', be: 'done', fe: 'waiting', design: 'waiting' })
-    expect(full.some(p => p.includes('UI/UX 設計師') && p.includes('各做 2 種版本'))).toBe(true) // PM 留下的畫面問題，設計師做出版本給局長比
+    expect(full.some(p => p.includes('UI/UX 設計師') && p.includes('各做 A、B 兩種版本'))).toBe(true) // PM 留下的畫面問題，設計師做出版本給局長比
     expect(sliceStatus()).toEqual(['doing', 'todo', 'todo'])
     expect(full.some(p => p.includes('現在做的小功能：月報'))).toBe(false) // 第 1 個沒做完，不會偷跑第 2 個
     // 後端先做完自己的部分 → 走去跟資料庫說「先等你」；資料庫做完 → 走去通知後端
@@ -295,4 +296,27 @@ describe('第 2 階段整段（假的 AI、本機 git）', () => {
     expect(qaPassed('通過')).toBe(true); expect(qaPassed('全部通過，畫面正常')).toBe(true)
     expect(qaPassed('沒過：第 2 步')).toBe(false); expect(qaPassed('通過了一半，第 3 步失敗')).toBe(false)
   })
+})
+
+describe('設計稿有 A／B 兩版等局長選（#14）', () => {
+  it('同意設計的卡片列出要選的題目；直接同意＝照設計師推薦，前端不用再問', async () => {
+    const { dev, flow, full } = office({ ui: true, choices: true })
+    await dev.start('p1')
+    await dev.approveSlices('p1')
+    const card = flow().cards.find(c => c.action === 'design')!
+    expect(card.text).toContain('有 1 題要你選版本')
+    expect(card.text).toContain('1. 過期怎麼標：A 是整列紅底')
+    expect(card.text).toContain('直接按「同意設計」＝全部照設計師推薦')
+    expect(flow().dev!.designChoices).toHaveLength(1)
+    await dev.approveDesign('p1', card.taskId!)
+    expect(full.some(p => p.includes('前端') && p.includes('照設計師推薦的版本做'))).toBe(true)
+  }, 30000)
+  it('沒有要選的版本：卡片照舊，前端也不會多那句', async () => {
+    const { dev, flow, full } = office({ ui: true })
+    await dev.start('p1')
+    await dev.approveSlices('p1')
+    expect(flow().cards.find(c => c.action === 'design')!.text).not.toContain('要你選版本')
+    expect(flow().dev!.designChoices).toBeUndefined()
+    expect(full.some(p => p.includes('照設計師推薦的版本做'))).toBe(false)
+  }, 30000)
 })

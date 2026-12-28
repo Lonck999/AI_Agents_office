@@ -93,3 +93,10 @@ export function wallTasks(flows: Flow[], dept: string) {
   return flows.filter(f => f.dept === dept && f.dev && f.stage !== 'pr').flatMap(f => f.dev!.tasks.map(t => ({ project: f.project, ...t })))
     .sort((a, b) => rank(a.status) - rank(b.status))
 }
+
+/** 設計稿 README.md 裡「## 待局長選」那一節的題目（每題一行、編號開頭）；沒有這一節就回空陣列（#14） */
+export function designChoices(md: string): string[] {
+  const m = md.match(/^##\s*待局長選[^\n]*\n([\s\S]*?)(?=^##\s|(?![\s\S]))/m)
+  if (!m) return []
+  return m[1].split('\n').map(l => l.trim()).filter(l => /^\d+[.、)）]\s*\S/.test(l)).slice(0, 10).map(l => l.slice(0, 300))
+}
