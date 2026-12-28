@@ -66,6 +66,8 @@ export interface ChiefReport {
   /** 擋住合併的原因（衝突、CI、草稿…） */
   reasons?: string[]
   ci?: 'pass' | 'fail' | 'pending' | 'none'
+  /** 沒設 CI 時科長自己在沙盒對這一版跑的 install → build → test；sha 跟 PR 最新的不同就作廢 */
+  tested?: { sha: string; ok: boolean; out: string; dirs: string[]; at: string; /** 沙盒或 clone 出問題，不是程式的錯，下次再試 */ broken?: boolean }
   /** PR 說明裡寫的「步驟：專案 - 步驟」 */
   step?: { project: string; title: string }
   reviewPosted?: boolean

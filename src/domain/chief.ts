@@ -148,7 +148,10 @@ export function ciOf(rollup: any[] | null | undefined): 'pass' | 'fail' | 'pendi
 }
 
 /** AI 看完之後，決定這份報告的狀態：有問題 → issues；沒問題但被擋 → blocked；全部過 → request（請求合併） */
-export function gateOf(r: Pick<ChiefReport, 'verdict'>, pr: { isDraft: boolean; mergeable: string; ci: string }) {
+/**
+ * local：沒設 CI 時科長自己跑測試的結果（#16）。undefined＝不適用（有 CI，或這個科長不跑）；null＝該跑還沒跑
+ */
+export function gateOf(r: Pick<ChiefReport, 'verdict'>, pr: { isDraft: boolean; mergeable: string; ci: string; local?: { ok: boolean; broken?: boolean } | null }) {
   if (!r.verdict) return { state: 'reviewing' as const, reasons: [] }
   if (!r.verdict.ok) return { state: 'issues' as const, reasons: [] }
   const reasons: string[] = []
@@ -158,6 +161,8 @@ export function gateOf(r: Pick<ChiefReport, 'verdict'>, pr: { isDraft: boolean; 
   else if (pr.mergeable !== 'MERGEABLE') reasons.push('GitHub 還在計算能不能合併，下次檢查再看')
   if (pr.ci === 'fail') reasons.push('CI 沒過')
   if (pr.ci === 'pending') reasons.push('CI 還在跑')
+  if (pr.local === null) reasons.push('沒設 CI，科長還沒自己跑過測試')
+  else if (pr.local && !pr.local.ok) reasons.push(pr.local.broken ? '沒設 CI，科長要自己跑測試但跑不起來，下次檢查再試' : '沒設 CI，科長自己跑測試沒過')
   return reasons.length ? { state: 'blocked' as const, reasons } : { state: 'request' as const, reasons }
 }
 

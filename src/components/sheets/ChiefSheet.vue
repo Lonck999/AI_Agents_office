@@ -107,6 +107,10 @@ onMounted(loadRepos)
           <template v-if="r.reviewedAt">・{{ fmt(r.reviewedAt) }} 看的</template>
         </p>
         <p v-if="r.verdict?.context?.length" class="ro small">除了 diff 還看了：{{ r.verdict.context.join('；') }}</p>
+        <details v-if="r.tested && r.tested.sha === r.sha" class="ro small">
+          <summary>沒設 CI，科長自己跑了測試（{{ r.tested.sha.slice(0, 7) }}{{ r.tested.dirs.length ? '，' + r.tested.dirs.join('、') : '' }}）：{{ r.tested.ok ? '全部通過' : '沒過' }}</summary>
+          <pre class="tested">{{ r.tested.out }}</pre>
+        </details>
         <p v-if="r.note" class="ro small">{{ r.note }}</p>
         <p v-if="r.state === 'request'" class="ro small">同意後用 merge commit 合併到 {{ r.base }}，保留分支並改名為 {{ mergedBranchName(r.branch) }}。</p>
         <div class="acts">

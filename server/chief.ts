@@ -1,12 +1,13 @@
 // 科長：每個科室綁幾個 repo，定時看新的 PR → 用使用者的 AI 做 Code Review → 寫報告給局長
 //   有問題：在 GitHub PR 留 review（逐行）；完全沒問題而且沒衝突、CI 過、不是草稿：請求合併
 //   局長同意後才用 merge commit 合併，保留分支並改名「(已合併)原名」，PR 說明有寫步驟的話把步驟標完成
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Config } from './config.ts'
 import { sample } from './ai.ts'
 import { run } from './run.ts'
+import { noTests, type Verify } from './verify.ts'
 import { ISSUE_KINDS, RULE_FILES, changedSymbols, tallyPatterns, ciOf, diffLines, skipGenerated, gateOf, isOpenReport, mergedBranchName, parseReview, parseStepRef, relatedText } from '../src/domain/chief.ts'
 import { todayStr, urgencyGrade } from '../src/domain/rules.ts'
 import type { ChiefIssue, ChiefPattern, ChiefReport, ChiefReportsDoc, ChiefReposDoc, Project } from '../src/domain/types.ts'
@@ -94,6 +95,38 @@ export async function reviewContext(repo: string, pr: Pick<PR, 'number'>, diff: 
   } finally { rmSync(dir, { recursive: true, force: true }) }
 }
 
+/** 要跑測試的資料夾：根目錄有測試就只跑根目錄，不然找第一層有測試的資料夾（db/、server/、web/…） */
+export function testDirs(dir: string): string[] {
+  if (!noTests(dir, '.')) return ['.']
+  return readdirSync(dir).filter(n => !n.startsWith('.') && n !== 'node_modules' && statSync(join(dir, n)).isDirectory() && !noTests(dir, n)).sort().slice(0, 6)
+}
+
+/** 沒設 CI 的 repo：科長自己在沙盒裡對 PR 那一版跑 install → build → test（#16） */
+export async function testHead(verify: Verify, repo: string, pr: Pick<PR, 'number' | 'headRefOid'>): Promise<NonNullable<ChiefReport['tested']>> {
+  const dir = mkdtempSync(join(tmpdir(), 'office-chief-test-'))
+  const git = (args: string[], timeout = 120000) => run('git', args, { cwd: dir, timeout })
+  const done = (ok: boolean, out: string, dirs: string[] = [], broken?: boolean) => ({ sha: pr.headRefOid, ok, out: out.slice(-2000), dirs, at: new Date().toISOString(), ...(broken && { broken }) })
+  try {
+    const c = await run('gh', ['repo', 'clone', repo, dir, '--', '--depth', '1', '--quiet'], { timeout: 300000 })
+    if (!c.ok) return done(false, 'clone 失敗：' + (c.err || c.out).trim().slice(0, 300), [], true)
+    const f = await git(['fetch', '--depth', '1', '--quiet', 'origin', `pull/${pr.number}/head`])
+    if (!f.ok || !(await git(['checkout', '--quiet', '--detach', 'FETCH_HEAD'])).ok) return done(false, '抓不到 PR 那一版', [], true)
+    const head = (await git(['rev-parse', 'HEAD'])).out.trim()
+    if (head && head !== pr.headRefOid) return done(false, `抓到的版本（${head.slice(0, 7)}）跟 PR 最新的不一樣，下次再跑`, [], true)
+    const dirs = testDirs(dir)
+    if (!dirs.length) return done(false, '這個 repo 沒有 CI，也找不到測試（根目錄和第一層資料夾的 package.json 都沒有 test 指令）')
+    const outs: string[] = []
+    for (const sub of dirs) {
+      const r = await verify(dir, sub)
+      outs.push(`[${sub}] ${r.ok ? '過了' : '沒過'}\n${r.out}`)
+      if (!r.ok) return done(false, outs.join('\n\n'), dirs, r.broken)
+    }
+    return done(true, outs.join('\n\n'), dirs)
+  } catch (e) {
+    return done(false, (e as Error).message.slice(0, 300), [], true)
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+}
+
 export interface ChiefDeps {
   getDoc(id: 'chief' | 'chiefReports'): unknown
   setDoc(id: 'chief' | 'chiefReports', data: unknown): void
@@ -104,6 +137,8 @@ export interface ChiefDeps {
   login(): Promise<string | null>
   /** PR 有問題：是開發流程自己開的 PR 就交回去修（同一版可能通知好幾次） */
   onIssues?(r: ChiefReport): void
+  /** 沒設 CI 時科長自己跑測試用（沙盒）；沒給就照舊不跑 */
+  verify?: Verify
 }
 
 export function createChief(d: ChiefDeps) {
@@ -194,10 +229,19 @@ export function createChief(d: ChiefDeps) {
               sha: pr.headRefOid, state: 'reviewing', step: parseStepRef(pr.body), ci: ciOf(pr.statusCheckRollup), updatedAt: now(),
             }
             const gateInput = { isDraft: pr.isDraft, mergeable: pr.mergeable, ci: base.ci! }
+            // 沒設 CI、AI 看完沒問題：科長自己跑一次測試；同一版跑過就不重跑（沙盒壞掉的下次再試）
+            const tests = async (ok: boolean, prev?: ChiefReport['tested']) => {
+              if (!d.verify || base.ci !== 'none' || !ok) return prev?.sha === pr.headRefOid ? prev : undefined
+              if (prev?.sha === pr.headRefOid && !prev.broken) return prev
+              upsert({ ...(old || base), note: '沒設 CI：科長自己在沙盒跑測試中' })
+              return testHead(d.verify, repo, pr)
+            }
+            const local = (t?: ChiefReport['tested']) => d.verify && base.ci === 'none' ? (t || null) : undefined
             // 同一版已經看過：只重新判斷衝突、CI、草稿
             if (old && old.sha === pr.headRefOid && old.verdict && old.state !== 'error') {
-              const g = gateOf(old, gateInput)
-              const same: ChiefReport = { ...old, ...base, verdict: old.verdict, reviewPosted: old.reviewPosted, reviewedAt: old.reviewedAt, state: g.state, reasons: g.reasons }
+              const tested = await tests(old.verdict.ok, old.tested)
+              const g = gateOf(old, { ...gateInput, local: local(tested) })
+              const same: ChiefReport = { ...old, ...base, verdict: old.verdict, reviewPosted: old.reviewPosted, reviewedAt: old.reviewedAt, tested, state: g.state, reasons: g.reasons }
               upsert(same)
               if (g.state === 'issues') d.onIssues?.(same)
               continue
@@ -213,8 +257,9 @@ export function createChief(d: ChiefDeps) {
               if (!v.ok) {
                 try { await postReview(repo, pr, me, dept, v, v.diff); reviewPosted = true } catch (e) { note = 'GitHub 上的 review 沒留成功：' + (e as Error).message }
               }
-              const g = gateOf({ verdict }, gateInput)
-              const fresh: ChiefReport = { ...base, verdict, reviewPosted, reviewedAt: now(), state: g.state, reasons: g.reasons, note }
+              const tested = await tests(v.ok)
+              const g = gateOf({ verdict }, { ...gateInput, local: local(tested) })
+              const fresh: ChiefReport = { ...base, verdict, reviewPosted, reviewedAt: now(), tested, state: g.state, reasons: g.reasons, note }
               upsert(fresh)
               if (v.issues.length) tally(fresh, v.issues)
               if (g.state === 'issues') d.onIssues?.(fresh)
