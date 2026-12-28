@@ -1,16 +1,27 @@
 // 科長：每個科室綁幾個 repo，定時看新的 PR → 用使用者的 AI 做 Code Review → 寫報告給局長
 //   有問題：在 GitHub PR 留 review（逐行）；完全沒問題而且沒衝突、CI 過、不是草稿：請求合併
 //   局長同意後才用 merge commit 合併，保留分支並改名「(已合併)原名」，PR 說明有寫步驟的話把步驟標完成
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import type { Config } from './config.ts'
 import { sample } from './ai.ts'
 import { run } from './run.ts'
-import { ciOf, diffLines, skipGenerated, gateOf, isOpenReport, mergedBranchName, parseReview, parseStepRef } from '../src/domain/chief.ts'
+import { ISSUE_KINDS, RULE_FILES, changedSymbols, tallyPatterns, ciOf, diffLines, skipGenerated, gateOf, isOpenReport, mergedBranchName, parseReview, parseStepRef, relatedText } from '../src/domain/chief.ts'
 import { todayStr, urgencyGrade } from '../src/domain/rules.ts'
-import type { ChiefIssue, ChiefReport, ChiefReportsDoc, ChiefReposDoc, Project } from '../src/domain/types.ts'
+import type { ChiefIssue, ChiefPattern, ChiefReport, ChiefReportsDoc, ChiefReposDoc, Project } from '../src/domain/types.ts'
 
 export const CHIEF_EVERY = 60 * 60e3 // 每小時檢查一次
 const MAX_DIFF = 250_000 // 超過就只看前面，而且不請求合併（約 6 萬 token；測試待辦清單第一版扣掉 lock 檔約 16.6 萬字）
 const MAX_SPEC = 40_000
+const MAX_RULES = 20_000 // 規則檔加起來
+const MAX_RELATED = 24_000 // diff 以外的相關程式碼
+// git grep 不要找進自動產生的檔案
+const GREP_SKIP = ['package-lock.json', 'npm-shrinkwrap.json', 'pnpm-lock.yaml', 'yarn.lock', 'dist/**', 'build/**', 'coverage/**', '*.min.js', '*.min.css', '*.map']
+  .flatMap(g => [`:(exclude,glob)${g}`, `:(exclude,glob)**/${g}`])
+
+/** diff 以外給科長看的東西 */
+export interface ReviewExtra { rules?: { path: string; text: string }[]; related?: string; symbols?: string[] }
 const MAX_REVIEWS = 8 // 一輪最多 review 幾個 PR，避免一次用掉太多 AI 額度
 const KEEP_DONE = 60 // 已合併／已關閉的報告保留幾筆
 
@@ -28,16 +39,22 @@ interface PR {
 }
 
 /** 審 PR 的提示：有規格就多看一路「有沒有照規格做」 */
-export function reviewPrompt(dept: string, repo: string, pr: Pick<PR, 'number' | 'title' | 'headRefName' | 'baseRefName' | 'author' | 'body'>, diff: string, truncated: boolean, spec: string, skipped: string[] = []) {
+export function reviewPrompt(dept: string, repo: string, pr: Pick<PR, 'number' | 'title' | 'headRefName' | 'baseRefName' | 'author' | 'body'>, diff: string, truncated: boolean, spec: string, skipped: string[] = [], extra: ReviewExtra = {}) {
+  const rules = (extra.rules || []).filter(r => r.text.trim())
+  let room = MAX_RULES
+  const rulesText = rules.map(r => { const t = r.text.slice(0, Math.max(0, room)); room -= t.length; return `--- ${r.path}${t.length < r.text.length ? '（太長，只附前面）' : ''}\n${t}` }).join('\n')
   return `你是「${dept}科」的科長，負責 Code Review。請審查下面這個 GitHub Pull Request，用台灣繁體中文寫報告給局長。
 
 ${spec ? '分兩路看，兩路都要看完：\n一、會造成問題的地方' : '只看會造成問題的地方'}：bug、邏輯錯誤、安全性、資料遺失、效能明顯變差、跟 PR 說明不符、漏掉的錯誤處理。
 ${spec ? `二、有沒有照規格做：PR 說明列出的功能和驗收條件，對照規格（docs/spec.md）逐條看，漏做、做錯、欄位或 API 跟規格不一樣都要列出來，body 開頭寫「不符規格：」。整個漏掉、沒有檔案可以指的，path 寫它該在的資料夾（例如 server/）。PR 說明沒提到要做的，不算漏做。
+` : ''}${rules.length ? `違反專案規則（下面「專案規則」）的也要列出來，body 開頭寫「違反規則：」，並寫出是哪一條。
+` : ''}${extra.related ? `被改到的函式、型別（${(extra.symbols || []).join('、')}）在 diff 以外還有人用（下面「相關程式碼」）：看這些地方有沒有因為這次的改動壞掉、該跟著改卻沒改。
 ` : ''}不要挑程式風格或個人偏好。真的完全沒問題，issues 就給空陣列。
 issues 是要交給開發者改程式的，每一條都要是他們改檔案就能做到的事。${truncated ? 'diff 太長被截斷了：看不到的部分不要開成 issue（例如「請提供完整 diff」），那是你這邊看不到，不是開發者能改的；在 summary 寫清楚哪些沒看到就好。' : ''}
 
 只回一個 JSON，不要加任何其他文字或 \`\`\`：
-{"ok": true 或 false, "summary": "給局長的報告：這個 PR 改了什麼、${spec ? '有沒有照規格做、' : ''}風險在哪、你的結論（條列，300 字內）", "issues": [{"path": "檔案路徑", "line": 新版本的行號, "body": "問題和建議怎麼改"}]}
+{"ok": true 或 false, "summary": "給局長的報告：這個 PR 改了什麼、${spec ? '有沒有照規格做、' : ''}風險在哪、你的結論（條列，300 字內）", "issues": [{"path": "檔案路徑", "line": 新版本的行號, "body": "問題和建議怎麼改", "kind": "分類"}]}
+kind 從這幾個挑一個：${Object.entries(ISSUE_KINDS).filter(([k]) => spec || k !== 'spec').map(([k, v]) => `${k}（${v}）`).join('、')}
 
 repo：${repo}
 PR #${pr.number}：${pr.title}
@@ -46,8 +63,35 @@ PR #${pr.number}：${pr.title}
 PR 說明：
 ${(pr.body || '（沒有寫）').slice(0, 8000)}
 ${spec ? `\n規格 docs/spec.md${spec.length > MAX_SPEC ? `（太長，只附前 ${MAX_SPEC} 個字元）` : ''}：\n${spec.slice(0, MAX_SPEC)}\n` : ''}
+${rulesText ? `\n專案規則：\n${rulesText}\n` : ''}${extra.related ? `\n相關程式碼（diff 以外用到被改名稱的地方，git grep 的結果，前後各 2 行）：\n${extra.related}\n` : ''}
 ${skipped.length ? `自動產生的檔案沒附上、也不用審：${skipped.join('、')}\n` : ''}diff${truncated ? `（太長，只附前 ${MAX_DIFF} 個字元）` : ''}：
 ${diff}`
+}
+
+/** diff 以外的上下文：把 PR 那一版淺層 clone 下來，讀規則檔、用 git grep 找被改名稱的其他用法。拿不到就照只有 diff 審 */
+export async function reviewContext(repo: string, pr: Pick<PR, 'number'>, diff: string): Promise<{ extra: ReviewExtra; context: string[] }> {
+  const dir = mkdtempSync(join(tmpdir(), 'office-chief-'))
+  const git = (args: string[], timeout = 120000) => run('git', args, { cwd: dir, timeout })
+  try {
+    const c = await run('gh', ['repo', 'clone', repo, dir, '--', '--depth', '1', '--quiet'], { timeout: 300000 })
+    if (!c.ok) return { extra: {}, context: ['沒拿到 diff 以外的程式碼：clone 失敗'] }
+    const f = await git(['fetch', '--depth', '1', '--quiet', 'origin', `pull/${pr.number}/head`])
+    if (!f.ok || !(await git(['checkout', '--quiet', '--detach', 'FETCH_HEAD'])).ok) return { extra: {}, context: ['沒拿到 diff 以外的程式碼：抓不到 PR 那一版'] }
+    const context: string[] = []
+    const rules = RULE_FILES.filter(p => existsSync(join(dir, p))).map(p => ({ path: p, text: readFileSync(join(dir, p), 'utf8') }))
+    if (rules.length) context.push('專案規則：' + rules.map(r => r.path).join('、'))
+    const symbols = changedSymbols(diff)
+    const hits: { symbol: string; out: string }[] = []
+    for (const sym of symbols) {
+      const g = await git(['grep', '-n', '-w', '-I', '-C', '2', '--max-count', '8', '-e', sym, '--', '.', ...GREP_SKIP], 60000)
+      if (g.ok) hits.push({ symbol: sym, out: g.out })
+    }
+    const r = relatedText(hits, MAX_RELATED)
+    if (r.used.length) context.push(`相關程式碼：${r.used.join('、')}（${r.count} 處${r.cut ? '，太多只附一部分' : ''}）`)
+    return { extra: { rules, related: r.text || undefined, symbols: r.used }, context }
+  } catch (e) {
+    return { extra: {}, context: ['沒拿到 diff 以外的程式碼：' + (e as Error).message.slice(0, 200)] }
+  } finally { rmSync(dir, { recursive: true, force: true }) }
 }
 
 export interface ChiefDeps {
@@ -94,9 +138,10 @@ export function createChief(d: ChiefDeps) {
     const truncated = diff.length > MAX_DIFF
     if (truncated) diff = diff.slice(0, MAX_DIFF)
     const spec = await specOf(repo, pr.headRefOid)
-    const text = await sample(d.config(), reviewPrompt(dept, repo, pr, diff, truncated, spec, skipped), undefined, { timeout: 600000, maxTokens: 4096 })
+    const { extra, context } = await reviewContext(repo, pr, diff)
+    const text = await sample(d.config(), reviewPrompt(dept, repo, pr, diff, truncated, spec, skipped, extra), undefined, { timeout: 600000, maxTokens: 4096 })
     const v = parseReview(text)
-    return { ...v, truncated, diff }
+    return { ...v, truncated, diff, context }
   }
 
   async function postReview(repo: string, pr: PR, me: string | null, dept: string, v: { summary: string; issues: ChiefIssue[] }, diff: string) {
@@ -163,7 +208,7 @@ export function createChief(d: ChiefDeps) {
             reviewed++
             try {
               const v = await review(dept, repo, pr)
-              const verdict = { ok: v.ok, summary: v.summary, issues: v.issues, ...(v.truncated && { truncated: true }) }
+              const verdict = { ok: v.ok, summary: v.summary, issues: v.issues, ...(v.truncated && { truncated: true }), ...(v.context.length && { context: v.context }) }
               let reviewPosted = false, note: string | undefined
               if (!v.ok) {
                 try { await postReview(repo, pr, me, dept, v, v.diff); reviewPosted = true } catch (e) { note = 'GitHub 上的 review 沒留成功：' + (e as Error).message }
@@ -171,6 +216,7 @@ export function createChief(d: ChiefDeps) {
               const g = gateOf({ verdict }, gateInput)
               const fresh: ChiefReport = { ...base, verdict, reviewPosted, reviewedAt: now(), state: g.state, reasons: g.reasons, note }
               upsert(fresh)
+              if (v.issues.length) tally(fresh, v.issues)
               if (g.state === 'issues') d.onIssues?.(fresh)
             } catch (e) {
               upsert({ ...base, state: 'error', note: 'Review 失敗，下次檢查會再試：' + (e as Error).message })
@@ -182,6 +228,68 @@ export function createChief(d: ChiefDeps) {
       return { reviewed }
     })().finally(() => { running = null })
     return running
+  }
+
+  // ---------- 重複出現的意見：問局長要不要寫成規則 ----------
+  const patterns = () => reports().patterns || []
+  function tally(r: ChiefReport, issues: ChiefIssue[]) {
+    save(doc => ({ ...doc, patterns: tallyPatterns(doc.patterns || [], { repo: r.repo, dept: r.dept, number: r.number, issues }, now()).list }))
+  }
+  function setPattern(repo: string, kind: string, patch: Partial<ChiefPattern>) {
+    save(doc => ({ ...doc, patterns: (doc.patterns || []).map(p => p.repo === repo && p.kind === kind ? { ...p, ...patch, updatedAt: now() } : p) }))
+  }
+  const findPattern = (repo: string, kind: string) => patterns().find(p => p.repo === repo && p.kind === kind) || fail('找不到這類意見')
+
+  function dismissRule(repo: string, kind: string) {
+    findPattern(repo, kind)
+    setPattern(repo, kind, { status: 'dismissed' })
+    return { ok: true }
+  }
+
+  /** 局長同意：AI 依那幾條意見寫規則，加進 docs/review-rules.md，開 PR（之後照一般 PR 由科長看、局長同意才合併） */
+  async function writeRule(repo: string, kind: string, hint = '') {
+    const p = findPattern(repo, kind)
+    if (p.status !== 'asked') fail(p.status === 'writing' ? '規則正在寫了' : p.status === 'done' ? `規則 PR 已經開了：${p.rulePr || ''}` : '這類意見現在不用寫規則')
+    setPattern(repo, kind, { status: 'writing', note: undefined })
+    const dir = mkdtempSync(join(tmpdir(), 'office-rule-'))
+    const git = (args: string[]) => run('git', args, { cwd: dir, timeout: 300000 })
+    try {
+      const label = ISSUE_KINDS[kind] || kind
+      const text = await sample(d.config(), `你是「${p.dept}科」的科長。你在 ${repo} 的 ${p.prs.length} 個 PR（${p.prs.map(n => '#' + n).join('、')}）都提到「${label}」這類問題：
+${p.samples.map(x => `- #${x.pr}：${x.body}`).join('\n')}
+${hint ? `局長的提示：${hint}\n` : ''}
+請把它整理成這個專案以後寫程式要遵守的規則，給工程師和下次審查用。
+- 1～3 條，每條一句話，講清楚「要怎麼做」，不要只寫某個 PR 的細節
+- 可以用 lint、型別或測試自動擋的，在 lint 欄寫建議怎麼擋；不行就留空
+用台灣繁體中文。只回 JSON：{"rules": ["規則"], "lint": "建議怎麼自動擋，或空字串"}`, undefined, { timeout: 300000, maxTokens: 1500 })
+      const s0 = text.indexOf('{'), e0 = text.lastIndexOf('}')
+      let j: any = null
+      try { j = JSON.parse(text.slice(s0, e0 + 1)) } catch { fail('AI 寫的規則不是約定的格式') }
+      const rules: string[] = (Array.isArray(j.rules) ? j.rules : []).map((x: unknown) => String(x).trim()).filter(Boolean).slice(0, 3)
+      if (!rules.length) fail('AI 沒有寫出規則')
+      const lint = String(j.lint || '').trim()
+
+      const c = await run('gh', ['repo', 'clone', repo, dir, '--', '--depth', '1', '--quiet'], { timeout: 300000 })
+      if (!c.ok) fail('clone 失敗：' + (c.err || c.out).trim().slice(0, 200))
+      const file = join(dir, 'docs', 'review-rules.md')
+      mkdirSync(join(dir, 'docs'), { recursive: true })
+      const old = existsSync(file) ? readFileSync(file, 'utf8').trimEnd() + '\n\n' : '# 審查規則\n\n科長在好幾個 PR 重複提到的問題，局長同意後整理成規則。工程師寫程式、自我檢查，科長 review 時都會讀這份。\n\n'
+      writeFileSync(file, `${old}## ${label}（${todayStr()}）\n\n${rules.map(r => `- ${r}`).join('\n')}\n\n出處：${p.prs.map(n => '#' + n).join('、')}\n`)
+      const branch = `office/review-rules-${kind}-${todayStr()}`
+      const who = ['-c', `user.name=${p.dept}科 科長`, '-c', 'user.email=office-ai@users.noreply.localhost']
+      for (const args of [['checkout', '-q', '-b', branch], ['add', 'docs/review-rules.md'], [...who, 'commit', '-q', '-m', `docs: 審查規則「${label}」`], ['push', '-q', '-u', 'origin', branch]]) {
+        const r = await git(args)
+        if (!r.ok) fail(`git ${args.find(a => !a.startsWith('-') && !a.includes('=')) || ''} 失敗：` + (r.err || r.out).trim().slice(0, 200))
+      }
+      const body = `科長在 ${p.prs.length} 個 PR 都提到「${label}」，局長同意寫成規則：\n\n${rules.map(r => `- ${r}`).join('\n')}\n\n${lint ? `建議用工具自動擋：${lint}\n\n` : ''}當初的意見：\n${p.samples.map(x => `- #${x.pr}：${x.body}`).join('\n')}\n\n（專案開發局${p.dept}科長自動開的 PR）`
+      const url = (await gh(['pr', 'create', '--repo', repo, '--base', (await gh(['repo', 'view', repo, '--json', 'defaultBranchRef', '-q', '.defaultBranchRef.name'])).trim() || 'main', '--head', branch, '--title', `審查規則：${label}`, '--body', body], undefined, 120000)).trim()
+      setPattern(repo, kind, { status: 'done', rulePr: url })
+      void check() // 馬上請科長看這個 PR
+      return { ok: true, url }
+    } catch (e) {
+      setPattern(repo, kind, { status: 'asked', note: '寫規則失敗：' + (e as Error).message })
+      throw e
+    } finally { rmSync(dir, { recursive: true, force: true }) }
   }
 
   // ---------- 局長同意：合併 ----------
@@ -236,5 +344,5 @@ export function createChief(d: ChiefDeps) {
     setTimeout(() => { void check() }, 30e3)
     setInterval(() => { void check() }, CHIEF_EVERY)
   }
-  return { check, approve, start }
+  return { check, approve, start, writeRule, dismissRule, patterns }
 }

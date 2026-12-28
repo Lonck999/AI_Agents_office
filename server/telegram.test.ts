@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import type { ChiefReport, Flow, FlowCard } from '../src/domain/types.ts'
-import { createApi, createTelegram, digestDue, digestOf, itemsOf, readSettings, type Api } from './telegram.ts'
+import { createApi, createTelegram, digestDue, digestOf, itemsOf, readSettings, type Actions, type Api } from './telegram.ts'
 
 const flow = (x: Partial<Flow> = {}): Flow => ({ id: 'p1', project: '記帳', stage: 'dev', dept: '工作', sort: { msgs: [] }, pm: { qa: [] }, sa: { qa: [], feedback: [], rev: 0 }, cards: [], beats: [], updatedAt: '', ...x })
 const card = (id: string, x: Partial<FlowCard> = {}): FlowCard => ({ id, flowId: 'p1', dept: '工作', from: 'pm', kind: 'question', text: '問題 ' + id, status: 'open', at: '', round: 'r', ...x })
@@ -19,6 +19,7 @@ function setup(flows: Flow[] = []) {
     sortAnswer: vi.fn(), confirm: vi.fn(), retry: vi.fn((): void => { s.flows[0].error = undefined }), change: vi.fn(async (): Promise<unknown> => ({})),
     designFiles: vi.fn(() => ({ readme: '', html: '<p>hi' })), merge: vi.fn(async (): Promise<{ note?: string }> => ({ note: '分支改名' })),
     depts: () => ['工作', '學習'], addDept: vi.fn(), addProject: vi.fn(),
+    writeRule: vi.fn(async () => ({ url: 'https://github.com/o/r/pull/9' })), dismissRule: vi.fn(),
   }
   const api: Api = async (_m, p, doc) => { if (s.broken) throw new Error('斷線'); if (doc) docs.push(doc.name); else sent.push(String(p.text)) }
   const make = () => createTelegram({ api, user: 42, file, flows: () => s.flows, reports: () => s.reports, act, log: x => logs.push(x) })
@@ -139,5 +140,18 @@ describe('副局長摘要', () => {
   it('副局長接手的卡片、正在自動重試的錯誤，都不通知局長', () => {
     const items = itemsOf([flow({ error: '壞了', retrying: true, cards: [card('c1', { kind: 'approval', action: 'push', deputy: true })] })], [], {} as never)
     expect(items).toEqual([])
+  })
+})
+
+describe('重複出現的意見', () => {
+  const pat = (status?: 'asked' | 'done') => ({ repo: 'o/r', dept: '工作', kind: 'error', prs: [1, 2, 3], samples: [{ pr: 3, body: '沒處理讀檔失敗' }], status, updatedAt: '' })
+  it('到門檻才問局長：同意就寫規則，回「不用」就不再問，回其他字當提示', async () => {
+    const act = { writeRule: vi.fn(async () => ({ url: 'u' })), dismissRule: vi.fn() } as unknown as Actions
+    expect(itemsOf([], [], act, [pat('done')])).toEqual([])
+    const [it0] = itemsOf([], [], act, [pat('asked')])
+    expect(it0.text).toContain('錯誤處理'); expect(it0.text).toContain('#1、#2、#3'); expect(it0.text).toContain('沒處理讀檔失敗')
+    expect(await it0.onOk!()).toContain('u')
+    it0.onReply!('不用'); expect(act.dismissRule).toHaveBeenCalledWith('o/r', 'error')
+    it0.onReply!('讀檔都要包 try'); expect(act.writeRule).toHaveBeenLastCalledWith('o/r', 'error', '讀檔都要包 try')
   })
 })

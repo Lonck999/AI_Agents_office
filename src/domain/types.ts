@@ -38,7 +38,17 @@ export interface ProjectsDoc { list: Project[]; updatedAt?: string }
 
 // ---------- 科長：Code Review 和合併 PR ----------
 export type ChiefState = 'reviewing' | 'issues' | 'blocked' | 'request' | 'merging' | 'merged' | 'closed' | 'error'
-export interface ChiefIssue { path: string; line?: number; body: string }
+export interface ChiefIssue { path: string; line?: number; body: string; /** 哪一類（ISSUE_KINDS），用來找重複出現的意見 */ kind?: string }
+/** 同一類意見在同一個 repo 出現在好幾個 PR：問局長要不要寫成規則 */
+export interface ChiefPattern {
+  repo: string; dept: string; kind: string
+  /** 出現過的 PR 編號（同一個 PR 改好幾輪只算一次） */
+  prs: number[]
+  samples: { pr: number; body: string }[]
+  /** asked＝等局長決定；writing＝在寫規則、開 PR；done＝規則 PR 開好了；dismissed＝局長說不用 */
+  status?: 'asked' | 'writing' | 'done' | 'dismissed'
+  rulePr?: string; note?: string; updatedAt: string
+}
 export interface ChiefReport {
   id: string // owner/repo#number
   dept: string
@@ -52,7 +62,7 @@ export interface ChiefReport {
   sha: string // 科長看的那一版（PR 最新的 commit）
   state: ChiefState
   /** AI 看完的結論：ok = 完全沒問題 */
-  verdict?: { ok: boolean; summary: string; issues: ChiefIssue[]; truncated?: boolean }
+  verdict?: { ok: boolean; summary: string; issues: ChiefIssue[]; truncated?: boolean; /** 這次除了 diff 還看了什麼（規則檔、相關程式碼） */ context?: string[] }
   /** 擋住合併的原因（衝突、CI、草稿…） */
   reasons?: string[]
   ci?: 'pass' | 'fail' | 'pending' | 'none'
@@ -65,7 +75,7 @@ export interface ChiefReport {
   updatedAt: string
 }
 export interface ChiefReposDoc { repos: Record<string, string[]>; updatedAt?: string }
-export interface ChiefReportsDoc { list: ChiefReport[]; checkedAt?: string; nextAt?: string; running?: boolean; error?: string; updatedAt?: string }
+export interface ChiefReportsDoc { list: ChiefReport[]; patterns?: ChiefPattern[]; checkedAt?: string; nextAt?: string; running?: boolean; error?: string; updatedAt?: string }
 
 // ---------- 工作流程：分類 → PM → SA（本機版，後端寫，前端只讀） ----------
 export type FlowStage =

@@ -1,7 +1,7 @@
 import { acceptHMRUpdate, defineStore } from 'pinia'
 import { computed, ref, shallowRef } from 'vue'
 import type { CollectionRef, Db, DocRef, Sample, User } from '../runtime/types'
-import type { ChiefReport, DoorState, Flow, Item, LockDoc, Member, Project, Msg, ReqDoc, ReqItem } from '../domain/types'
+import type { ChiefPattern, ChiefReport, DoorState, Flow, Item, LockDoc, Member, Project, Msg, ReqDoc, ReqItem } from '../domain/types'
 import { getRuntime, runtimeMode } from '../runtime'
 import { EV, GIFTS, HANDS, HOUR, BASE_DEPTS, OTHER_DEPT, activeItems, coinsOf, dayKey, deptList as deptListOf, deptNameError, deptOf, projectCoins, projectError, repoNameError, urgencyGrade, gradeOf, newId, openReqItems, strHash } from '../domain/rules'
 import { ui } from '../bridge'
@@ -50,6 +50,7 @@ export const useOfficeStore = defineStore('office', () => {
   // 科長（本機版）：各科室綁的 repo、科長寫的報告（後端寫，這裡只讀）
   const chiefRepos = ref<Record<string, string[]>>({})
   const chiefReports = ref<ChiefReport[]>([])
+  const chiefPatterns = ref<ChiefPattern[]>([])
   const flows = ref<Flow[]>([])
   /** 副局長在暫代局長職務（後端照這個決定要不要代理） */
   const deputyOn = ref(false)
@@ -331,6 +332,7 @@ export const useOfficeStore = defineStore('office', () => {
         priv.doc('chiefReports').onSnapshot(d => {
           const v = d.exists ? d.data() : null
           chiefReports.value = Array.isArray(v?.list) ? v.list : []
+          chiefPatterns.value = Array.isArray(v?.patterns) ? v.patterns : []
           chiefMeta.value = { checkedAt: v?.checkedAt, nextAt: v?.nextAt, running: !!v?.running, error: v?.error }
         }, () => {})
         deputyRef = priv.doc('deputy')
@@ -375,7 +377,7 @@ export const useOfficeStore = defineStore('office', () => {
     status, myKey, myId, hasSample, raw, reqs, secretItems, profileNames, guestPreview, lastSeen, muted, customDepts, hiddenDepts, deptList,
     lockDoc, lockLoaded, hasPin, isUnlocked, doorState, touch,
     projects, addProject, closeProject, reopenProject, requestGithub, completeStep,
-    chiefRepos, chiefReports, chiefMeta, saveChiefRepos, flows, flowsKey, deputyOn, setDeputy,
+    chiefRepos, chiefReports, chiefPatterns, chiefMeta, saveChiefRepos, flows, flowsKey, deputyOn, setDeputy,
     members, me, hostM, isHost, reqKey, myReq, visibleMsgs, unread, waitingCount, coinsEarned,
     memberName, toLabel, speaker, recentEvents, usedToday,
     saveMember, saveDesk, setItemStatus, addItem, sendMsg, sendEvent, saveReq, setReqStatus, sendRequest,

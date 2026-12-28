@@ -7,7 +7,8 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { dirname } from 'node:path'
 import { parseEnv } from 'node:util'
 import { ROLE_NAME, STAGE_TEXT } from '../src/domain/flow.ts'
-import type { ChiefReport, Flow } from '../src/domain/types.ts'
+import { ISSUE_KINDS } from '../src/domain/chief.ts'
+import type { ChiefPattern, ChiefReport, Flow } from '../src/domain/types.ts'
 
 // ---------- 連線 ----------
 export interface Doc { name: string; content: string }
@@ -47,6 +48,8 @@ export interface Actions {
   change(id: string, kind: string, text: string): Promise<unknown>
   designFiles(id: string): { readme: string; html: string }
   merge(id: string, sha: string): Promise<{ note?: string }>
+  writeRule(repo: string, kind: string, hint?: string): Promise<{ url: string }>
+  dismissRule(repo: string, kind: string): unknown
   depts(): string[]
   addDept(name: string): void
   addProject(name: string, desc: string): void
@@ -63,7 +66,7 @@ export interface Item {
 }
 const OK_TEXT: Record<string, string> = { slices: '同意這樣切', design: '同意設計', continue: '繼續', review: '再修一輪', push: '同意 push 並開 PR', qa: '通過' }
 
-export function itemsOf(flows: Flow[], reports: ChiefReport[], a: Actions): Item[] {
+export function itemsOf(flows: Flow[], reports: ChiefReport[], a: Actions, patterns: ChiefPattern[] = []): Item[] {
   const out: Item[] = []
   for (const f of flows) {
     const head = `【${f.project}】`
@@ -109,6 +112,15 @@ export function itemsOf(flows: Flow[], reports: ChiefReport[], a: Actions): Item
     else if (r.state === 'blocked' && r.ci !== 'pending') out.push({ key: `blocked:${r.id}@${r.sha}:${r.reasons?.join()}`, info: true, text: `${head}⛔ 現在不能合併：${r.reasons?.join('、') || '原因不明'}\n${r.url}` })
     else if (r.state === 'error') out.push({ key: `rerr:${r.id}@${r.sha}`, info: true, text: `${head}⚠️ ${r.note || '科長 review 失敗'}` })
   }
+  for (const p of patterns.filter(x => x.status === 'asked')) {
+    const label = ISSUE_KINDS[p.kind] || p.kind
+    out.push({
+      key: `rule:${p.repo}:${p.kind}`, ok: '寫成規則',
+      onOk: async () => { const x = await a.writeRule(p.repo, p.kind); return `規則 PR 開好了，科長會先看一次，合併前會再請你同意：\n${x.url}` },
+      text: `【${p.repo}】${p.dept}科長在 ${p.prs.length} 個 PR（${p.prs.map(n => '#' + n).join('、')}）都提到「${label}」：\n${p.samples.slice(-3).map(x => `・#${x.pr}：${x.body.slice(0, 160)}`).join('\n')}\n\n要整理成規則，寫進 docs/review-rules.md（開 PR）嗎？以後工程師寫程式、科長審查都會照這份。\n回「不用」就不再問；回其他文字會當成寫規則的提示。`,
+      onReply: t => { if (/^\s*(不用|不要|算了)\s*$/.test(t)) void a.dismissRule(p.repo, p.kind); else void a.writeRule(p.repo, p.kind, t) },
+    })
+  }
   return out
 }
 
@@ -131,7 +143,7 @@ export function digestDue(now: Date, last: string | undefined): boolean {
 }
 export interface TgDeps {
   api: Api; user: number; file: string
-  flows(): Flow[]; reports(): ChiefReport[]
+  flows(): Flow[]; reports(): ChiefReport[]; patterns?(): ChiefPattern[]
   act: Actions
   log?(s: string): void
 }
@@ -143,7 +155,7 @@ export function createTelegram(d: TgDeps) {
   let st: State = { next: 1, nums: {}, seen: [] }
   if (!fresh) try { st = { ...st, ...JSON.parse(readFileSync(d.file, 'utf8')) } } catch { log('紀錄檔壞了，從頭開始') }
   function save() { mkdirSync(dirname(d.file), { recursive: true }); writeFileSync(d.file + '.tmp', JSON.stringify(st)); renameSync(d.file + '.tmp', d.file) }
-  const items = () => itemsOf(d.flows(), d.reports(), d.act)
+  const items = () => itemsOf(d.flows(), d.reports(), d.act, d.patterns?.() || [])
   if (fresh) { st.seen = items().filter(x => x.info).map(x => x.key); save() } // 剛接上：以前的進度不用補通知
 
   const full = (x: Item, n: number) => `#${n} ${x.text}\n\n👉 回「#${n} ${x.ok ? '同意' : '你的回答'}」${x.ok ? `（${x.ok}）` : ''}`

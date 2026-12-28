@@ -1,5 +1,5 @@
 // 科長的規則（純函式，前後端共用）：讀 PR 說明裡的步驟、解析 AI 的 review、判斷能不能請求合併
-import type { ChiefIssue, ChiefReport } from './types'
+import type { ChiefIssue, ChiefPattern, ChiefReport } from './types'
 
 /** 合併後分支改的名字 */
 export const mergedBranchName = (branch: string) => `(已合併)${branch}`
@@ -28,6 +28,49 @@ export function skipGenerated(diff: string): { diff: string; skipped: string[] }
   return { diff: kept.join(''), skipped }
 }
 
+/** 科長要讀的專案規則檔（有就附上） */
+export const RULE_FILES = ['CLAUDE.md', 'AGENTS.md', 'docs/review-rules.md']
+
+// 宣告的寫法：function、const 箭頭函式、class、export 的型別，以及 Python、Go
+const DECL = [
+  /\bfunction\s*\*?\s*([A-Za-z_$][\w$]*)\s*[<(]/g,
+  /\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::[^=]+)?=\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_$][\w$]*)\s*(?::[^=]+)?=>/g,
+  /\bclass\s+([A-Za-z_$][\w$]*)/g,
+  /\bexport\s+(?:declare\s+)?(?:interface|type|enum|const|let)\s+([A-Za-z_$][\w$]*)/g,
+  /^\s*(?:async\s+)?def\s+([A-Za-z_]\w*)\s*\(/g,
+  /^\s*func\s+(?:\([^)]*\)\s*)?([A-Za-z_]\w*)\s*\(/g,
+]
+/** 太常見、搜了只會撈到一堆無關結果的名字 */
+const COMMON = new Set(['get', 'set', 'run', 'main', 'init', 'index', 'default', 'data', 'props', 'emit', 'setup', 'render', 'handler', 'test', 'it', 'describe', 'readFile', 'writeFile', 'fetch', 'then', 'catch', 'log', 'map', 'filter', 'reduce', 'push', 'join', 'split'])
+
+/** diff 裡被改到（新增、修改、刪掉）的函式、類別、型別名稱，照出現順序，最多 max 個 */
+export function changedSymbols(diff: string, max = 12): string[] {
+  const out: string[] = []
+  const add = (s: string) => { if (s.length >= 3 && !COMMON.has(s) && !out.includes(s)) out.push(s) }
+  for (const raw of diff.split('\n')) {
+    let text: string | null = null
+    if ((raw.startsWith('+') && !raw.startsWith('+++')) || (raw.startsWith('-') && !raw.startsWith('---'))) text = raw.slice(1)
+    else if (raw.startsWith('@@')) text = raw.replace(/^@@[^@]*@@\s?/, '') // hunk 標頭後面那段是所在的函式
+    if (!text) continue
+    for (const re of DECL) for (const m of text.matchAll(re)) add(m[1])
+  }
+  return out.slice(0, max)
+}
+
+/** git grep 找到的用法，整理成給科長看的一段文字；超過 cap 個字就不再附 */
+export function relatedText(hits: { symbol: string; out: string }[], cap = 24_000) {
+  let text = '', used: string[] = [], count = 0, cut = false
+  for (const h of hits) {
+    const body = h.out.trim()
+    if (!body) continue
+    const block = `### ${h.symbol}\n${body.length > 3000 ? body.slice(0, 3000) + '\n…（太多，後面沒附）' : body}\n\n`
+    if (text.length + block.length > cap) { cut = true; break }
+    text += block; used.push(h.symbol)
+    count += body.split('\n').filter(l => /^[^\s:-][^:]*:\d+:/.test(l)).length
+  }
+  return { text: text.trim(), used, count, cut }
+}
+
 export function diffLines(diff: string) {
   const files = new Map<string, Set<number>>()
   let cur: Set<number> | null = null, line = 0
@@ -47,6 +90,32 @@ export function diffLines(diff: string) {
   return files
 }
 
+/** 科長意見的分類（other 不拿來找重複） */
+export const ISSUE_KINDS: Record<string, string> = {
+  bug: '程式錯誤', spec: '不符規格', rule: '違反專案規則', caller: '改了沒跟著改其他地方', error: '錯誤處理',
+  security: '資安', data: '資料遺失或錯亂', perf: '效能', test: '缺測試', other: '其他',
+}
+/** 同一類意見出現在幾個 PR 就問局長要不要寫成規則 */
+export const PATTERN_AT = 3
+const MAX_SAMPLES = 6
+
+/** 把這次 review 的意見算進「重複出現的意見」；回傳新的清單和這次剛到門檻、要問局長的 */
+export function tallyPatterns(list: ChiefPattern[], r: { repo: string; dept: string; number: number; issues: ChiefIssue[] }, at: string) {
+  const out = list.map(p => ({ ...p })), due: ChiefPattern[] = []
+  const kinds = [...new Set(r.issues.map(i => i.kind || 'other'))].filter(k => k !== 'other' && ISSUE_KINDS[k])
+  for (const kind of kinds) {
+    let p = out.find(x => x.repo === r.repo && x.kind === kind)
+    if (!p) { p = { repo: r.repo, dept: r.dept, kind, prs: [], samples: [], updatedAt: at }; out.push(p) }
+    if (p.prs.includes(r.number)) continue
+    p.prs = [...p.prs, r.number]
+    const body = r.issues.find(i => (i.kind || 'other') === kind)!.body
+    p.samples = [...p.samples, { pr: r.number, body: body.slice(0, 500) }].slice(-MAX_SAMPLES)
+    p.updatedAt = at
+    if (!p.status && p.prs.length >= PATTERN_AT) { p.status = 'asked'; due.push(p) }
+  }
+  return { list: out, due }
+}
+
 /** 解析 AI 回的 review（要求是 JSON，但 AI 常常會多包一層文字或 ```） */
 export function parseReview(text: string): { ok: boolean; summary: string; issues: ChiefIssue[] } {
   const s = text.indexOf('{'), e = text.lastIndexOf('}')
@@ -55,7 +124,7 @@ export function parseReview(text: string): { ok: boolean; summary: string; issue
   try { j = JSON.parse(text.slice(s, e + 1)) } catch { throw new Error('AI 的回覆不是約定的格式') }
   const issues: ChiefIssue[] = (Array.isArray(j.issues) ? j.issues : [])
     .filter((x: any) => x && typeof x.body === 'string' && x.body.trim())
-    .map((x: any) => ({ path: String(x.path || ''), ...(Number.isInteger(x.line) && x.line > 0 && { line: x.line }), body: String(x.body).trim() }))
+    .map((x: any) => ({ path: String(x.path || ''), ...(Number.isInteger(x.line) && x.line > 0 && { line: x.line }), body: String(x.body).trim(), ...(typeof x.kind === 'string' && ISSUE_KINDS[x.kind] && { kind: x.kind }) }))
   const summary = String(j.summary || '').trim()
   if (!summary) throw new Error('AI 沒有寫報告內容')
   // 有任何問題就不算「完全沒問題」

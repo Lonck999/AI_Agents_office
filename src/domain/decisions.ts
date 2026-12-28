@@ -92,4 +92,13 @@ export const DECISIONS: Decision[] = [
       '座位：團隊坐在科室前排的 4 人玻璃隔間；角色起身時坐著連人帶椅往後滑，再站到椅子前面走過去；同一排找人直接走過去，站在對方桌子旁邊。',
     ],
   },
+  {
+    date: '2026-12-28',
+    topic: '科長審查的上下文和規則（AI_Agents_office #17、#19）',
+    items: [
+      '科長審 PR 時，除了 diff 和規格，也看專案規則（CLAUDE.md、AGENTS.md、docs/review-rules.md）和 diff 以外用到被改函式、型別的地方（git grep，有上限）；報告寫出這次多看了什麼。',
+      '同一類意見在同一個 repo 出現在 3 個不同的 PR，科長問局長要不要寫成規則；局長同意才由 AI 整理成 1～3 條，加進 docs/review-rules.md 並開 PR，合併照一般 PR 由局長同意。',
+      '工程師寫程式、自我檢查時，專案有 docs/review-rules.md 就要照著做。',
+    ],
+  },
 ]

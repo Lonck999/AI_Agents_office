@@ -171,6 +171,8 @@ const routes: Record<string, Handler> = {
   'POST /api/remote': async req => { if (!telegram) throw new Error('沒有接 Telegram'); return { text: await telegram.command(await body(req)) } },
   'POST /api/chief/check': async () => { void chief.check(); return { ok: true } }, // 在背景跑，進度看 chiefReports 文件
   'POST /api/chief/approve': async req => { const { id, sha } = await body(req); return chief.approve(String(id), String(sha)) },
+  'POST /api/chief/rule': async req => { const { repo, kind, hint } = await body(req); return chief.writeRule(String(repo), String(kind), String(hint || '')) },
+  'POST /api/chief/rule/dismiss': async req => { const { repo, kind } = await body(req); return chief.dismissRule(String(repo), String(kind)) },
 }
 
 // ---------- 科長：每小時看各科室 repo 的 PR ----------
@@ -211,9 +213,10 @@ const telegram = tg && createTelegram({
   api: createApi(tg.token), user: tg.user, file: join(DATA, 'telegram.json'),
   flows: () => (store.get(PRIV, 'flows') as FlowsDoc | undefined)?.list || [],
   reports: () => (store.get(PRIV, 'chiefReports') as ChiefReportsDoc | undefined)?.list || [],
+  patterns: () => chief.patterns(),
   act: {
     approve: flows.approve, reply: flows.reply, sortAnswer: flows.sortAnswer, confirm: flows.confirm, retry: flows.retry, change: flows.change, designFiles: flows.designFiles,
-    merge: chief.approve, depts,
+    merge: chief.approve, writeRule: chief.writeRule, dismissRule: chief.dismissRule, depts,
     addDept(name) {
       const f = floors(), custom = f.depts || [], hidden = f.hidden || []
       const err = hidden.includes(name) ? '' : deptNameError(name, depts(), custom.length)

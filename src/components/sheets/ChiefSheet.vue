@@ -3,8 +3,8 @@
 import { computed, onMounted, ref } from 'vue'
 import { api } from '../../runtime/api'
 import { fmt } from '../../domain/rules'
-import { isOpenReport, mergedBranchName } from '../../domain/chief'
-import type { ChiefReport } from '../../domain/types'
+import { ISSUE_KINDS, isOpenReport, mergedBranchName } from '../../domain/chief'
+import type { ChiefPattern, ChiefReport } from '../../domain/types'
 import { useOfficeStore } from '../../stores/office'
 import { useOffice } from '../../composables/useOffice'
 import { askNotify, notifyState } from '../../composables/useChiefNotify'
@@ -38,6 +38,17 @@ async function approve(r: ChiefReport) {
     const res = await api<{ note: string }>('/chief/approve', { id: r.id, sha: r.sha })
     office.toast(`合併好了：${r.repo} #${r.number}`)
     if (res.note) office.toast(res.note)
+  } catch (e) { err.value = (e as Error).message } finally { busy.value = '' }
+}
+
+// ---------- 重複出現的意見：要不要寫成規則 ----------
+const pats = computed(() => store.chiefPatterns.filter(p => p.dept === props.dept && ['asked', 'writing', 'done'].includes(p.status || '')))
+const pkey = (p: ChiefPattern) => p.repo + ':' + p.kind
+async function rule(p: ChiefPattern, dismiss = false) {
+  busy.value = pkey(p); err.value = ''
+  try {
+    if (dismiss) await api('/chief/rule/dismiss', { repo: p.repo, kind: p.kind })
+    else { await api('/chief/rule', { repo: p.repo, kind: p.kind }); office.toast('規則 PR 開好了，科長會先看一次') }
   } catch (e) { err.value = (e as Error).message } finally { busy.value = '' }
 }
 
@@ -95,6 +106,7 @@ onMounted(loadRepos)
           <template v-if="r.step">・合併後會把「{{ r.step.project }} - {{ r.step.title }}」標成完成</template>
           <template v-if="r.reviewedAt">・{{ fmt(r.reviewedAt) }} 看的</template>
         </p>
+        <p v-if="r.verdict?.context?.length" class="ro small">除了 diff 還看了：{{ r.verdict.context.join('；') }}</p>
         <p v-if="r.note" class="ro small">{{ r.note }}</p>
         <p v-if="r.state === 'request'" class="ro small">同意後用 merge commit 合併到 {{ r.base }}，保留分支並改名為 {{ mergedBranchName(r.branch) }}。</p>
         <div class="acts">
@@ -106,6 +118,27 @@ onMounted(loadRepos)
       </div>
     </li>
   </ul>
+
+  <template v-if="pats.length">
+    <h4>重複出現的意見</h4>
+    <ul class="reps">
+      <li v-for="p in pats" :key="pkey(p)" class="rep">
+        <div class="rbody">
+          <p class="sum">{{ p.repo }}：{{ p.prs.length }} 個 PR（{{ p.prs.map(n => '#' + n).join('、') }}）都提到「{{ ISSUE_KINDS[p.kind] || p.kind }}」</p>
+          <ul class="issues"><li v-for="x in p.samples.slice(-3)" :key="x.pr">#{{ x.pr }} {{ x.body }}</li></ul>
+          <p v-if="p.note" class="ro small err">{{ p.note }}</p>
+          <div class="acts">
+            <template v-if="p.status === 'asked'">
+              <button class="btn primary" type="button" :disabled="busy === pkey(p)" @click="rule(p)">{{ busy === pkey(p) ? '寫規則中…' : '寫成規則（開 PR）' }}</button>
+              <button class="btn" type="button" :disabled="busy === pkey(p)" @click="rule(p, true)">不用</button>
+            </template>
+            <span v-else-if="p.status === 'writing'" class="ro small">寫規則中…</span>
+            <a v-else-if="p.rulePr" class="btn" :href="p.rulePr" target="_blank" rel="noopener">規則 PR</a>
+          </div>
+        </div>
+      </li>
+    </ul>
+  </template>
 
   <h4>綁定的 repo</h4>
   <ul class="crepos">
