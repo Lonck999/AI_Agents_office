@@ -16,6 +16,11 @@ export const activeProjects = (flows: Flow[], projects: { id: string; status: st
   flows.filter(f => f.dept === dept && projects.find(p => p.id === f.id)?.status !== 'closed').length
 
 /** 交流區最上面的卡片：還沒回的在前面（舊的先） */
+/** 畫面稿裡 <link rel="stylesheet" href="tokens.css"> 換成內嵌的 <style>（會議室和 Telegram 只拿得到一個檔）；沒有 tokens.css 就原樣 */
+export function inlineTokens(html: string, css: string) {
+  if (!css) return html
+  return html.replace(/<link\b[^>]*href=["']\.?\/?tokens\.css["'][^>]*>/i, () => `<style>\n${css.replace(/<\/style/gi, '<\\/style')}\n</style>`)
+}
 /** 題目裡附的建議答案：「…（建議：xxx）」取出 xxx；沒有就回空字串 */
 export function suggestionOf(text: string) {
   const i = text.lastIndexOf('（建議：')

@@ -189,3 +189,14 @@ describe('副局長', () => {
     expect(deputyAllows([{ ...done('a'), action: 'review', auto: 'b' }], { ...next, action: 'review', auto: 'b' })).toBe(false)
   })
 })
+
+describe('會議室看的設計稿套上設計規範（2026-12-28）', () => {
+  it('<link href="tokens.css"> 換成內嵌樣式；沒有 tokens.css 就原樣', async () => {
+    const { inlineTokens } = await import('../src/domain/flow.ts')
+    const html = '<head><link rel="stylesheet" href="tokens.css"></head>'
+    expect(inlineTokens(html, ':root{--a:1}')).toBe('<head><style>\n:root{--a:1}\n</style></head>')
+    expect(inlineTokens('<link href="./tokens.css" rel="stylesheet">', 'x')).toBe('<style>\nx\n</style>')
+    expect(inlineTokens(html, '')).toBe(html)
+    expect(inlineTokens(html, 'a</style>b')).toContain('a<\\/style>b')
+  })
+})
