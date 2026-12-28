@@ -16,6 +16,7 @@
   },
   "dependencies": {
     "@anthropic-ai/sandbox-runtime": "^0.0.84",
+    "impeccable": "4.13.21",
     "mermaid": "^11.17.2",
     "pinia": "^4.1.0",
     "three": "^0.128.0",

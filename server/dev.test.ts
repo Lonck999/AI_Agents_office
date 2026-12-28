@@ -5,7 +5,7 @@ import { basename, join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { Beat, ChiefReport, Flow, FlowCard, Project } from '../src/domain/types.ts'
 import type { CodeResult } from './coder.ts'
-import { createDev, createSlots, firstN, styleDrift, keepFirst, lastJSON, normalizeSlices, sliceEstimate, parsePlan, qaPassed, ROLE_DIR, slicesText, splitIssues } from './dev.ts'
+import { createDev, createSlots, firstN, slopCheck, styleDrift, keepFirst, lastJSON, normalizeSlices, sliceEstimate, parsePlan, qaPassed, ROLE_DIR, slicesText, splitIssues } from './dev.ts'
 import { createWorkspace } from './workspace.ts'
 
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
@@ -408,6 +408,18 @@ describe('設計規範：前端不能寫死樣式（2026-12-28）', () => {
     put('web/index.html', '<title>x</title>')
     expect(styleDrift(d)).toEqual(['web/src/App.vue：#ff0000、rgba(0, 0, 0, .5)', 'web/src/wide.css：寫死寬度 width: 960px、寫死寬度 min-width: 500px', 'web/index.html：沒有 viewport meta，手機會縮成桌機版'])
     expect(styleDrift(join(d, 'nope'))).toEqual([])
+  })
+  it('impeccable 抓 AI 味：同檔同一種只列一次、路徑相對專案；沒有 web/ 或沒裝就略過', () => {
+    const d = mkdtempSync(join(tmpdir(), 'office-slop-'))
+    mkdirSync(join(d, 'web', 'node_modules', 'x'), { recursive: true })
+    const ugly = '<style>h1{background:linear-gradient(90deg,#a855f7,#ec4899);-webkit-background-clip:text;color:transparent}</style><h1>Hi</h1>'
+    writeFileSync(join(d, 'web', 'index.html'), ugly)
+    writeFileSync(join(d, 'web', 'node_modules', 'x', 'a.html'), ugly)
+    const found = slopCheck(d)
+    expect(found.filter(x => x.includes('Gradient text'))).toHaveLength(1)
+    expect(found.every(x => x.startsWith('web/index.html'))).toBe(true)
+    expect(slopCheck(join(d, 'nope'))).toEqual([])
+    expect(slopCheck(d, join(d, 'no-cli.js'))).toEqual([])
   })
 })
 
