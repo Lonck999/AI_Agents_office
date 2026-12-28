@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import type { Config } from './config.ts'
 import { sample } from './ai.ts'
 import { run } from './run.ts'
-import { hasTeam, openRound, suggestionOf } from '../src/domain/flow.ts'
+import { hasTeam, inlineTokens, openRound, suggestionOf } from '../src/domain/flow.ts'
 import type { Beat, ChiefReport, Flow, FlowCard, FlowRole, FlowsDoc, Project } from '../src/domain/types.ts'
 import { createDev, firstN, qaPassed, type DevCtx } from './dev.ts'
 import type { Workspace } from './workspace.ts'
@@ -496,7 +496,9 @@ ${PM_ASK_RULES}
     const full = project(f)?.repo?.full || fail('這個專案還沒有 repo')
     const dir = join(d.ws.dirOf(full, 'design'), 'docs', 'design')
     const read = (n: string, max: number) => { const p = join(dir, n); return existsSync(p) ? readFileSync(p, 'utf8').slice(0, max) : '' }
-    return { readme: read('README.md', 20000), html: read('index.html', 400000) }
+    // 畫面稿用 <link href="tokens.css"> 載規範：會議室和 Telegram 只拿到一個檔，所以把 tokens.css 直接嵌進去；DESIGN.md 接在 README 後面一起看
+    const sys = read('DESIGN.md', 20000)
+    return { readme: read('README.md', 20000) + (sys ? `\n\n---\n\n${sys}` : ''), html: inlineTokens(read('index.html', 400000), read('tokens.css', 100000)) }
   }
 
   return { recover, change, prIssues, startNew, sortAnswer, seen, confirm, reply, answerRound, approve, retry, designFiles }

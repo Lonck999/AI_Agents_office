@@ -5,7 +5,7 @@ import { basename, join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { Beat, ChiefReport, Flow, FlowCard, Project } from '../src/domain/types.ts'
 import type { CodeResult } from './coder.ts'
-import { createDev, createSlots, firstN, keepFirst, lastJSON, normalizeSlices, sliceEstimate, parsePlan, qaPassed, ROLE_DIR, slicesText, splitIssues } from './dev.ts'
+import { createDev, createSlots, firstN, styleDrift, keepFirst, lastJSON, normalizeSlices, sliceEstimate, parsePlan, qaPassed, ROLE_DIR, slicesText, splitIssues } from './dev.ts'
 import { createWorkspace } from './workspace.ts'
 
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
@@ -201,6 +201,7 @@ describe('第 2 階段整段（假的 AI、本機 git）', () => {
     const sliceStatus = () => flow().dev!.slices!.map(x => x.status)
     expect(byRole()).toMatchObject({ db: 'done', be: 'done', fe: 'waiting', design: 'waiting' })
     expect(full.some(p => p.includes('UI/UX 設計師') && p.includes('各做 A、B 兩種版本'))).toBe(true) // PM 留下的畫面問題，設計師做出版本給局長比
+    expect(full.some(p => p.includes('UI/UX 設計師') && p.includes('DESIGN.md（設計規範）') && p.includes('tokens.css'))).toBe(true) // 先定設計規範（2026-12-28）
     expect(sliceStatus()).toEqual(['doing', 'todo', 'todo'])
     expect(full.some(p => p.includes('現在做的小功能：月報'))).toBe(false) // 第 1 個沒做完，不會偷跑第 2 個
     // 後端先做完自己的部分 → 走去跟資料庫說「先等你」；資料庫做完 → 走去通知後端
@@ -387,4 +388,22 @@ describe('小功能不限 8 個：切法卡片附預估，局長可以先做前�
     expect(flow().dev!.slices!.map(x => x.title)).toEqual(['記一筆'])
     expect(flow().dev!.later).toEqual(['月報', '匯出'])
   }, 30000)
+})
+
+describe('設計規範：前端不能寫死樣式（2026-12-28）', () => {
+  it('掃 web/ 裡寫死的顏色；tokens 檔、script、註解、測試、node_modules 不算', () => {
+    const d = mkdtempSync(join(tmpdir(), 'office-drift-'))
+    const put = (p: string, t: string) => { mkdirSync(join(d, p, '..'), { recursive: true }); writeFileSync(join(d, p), t) }
+    put('web/src/styles/tokens.css', ':root { --c-primary: #3355ff; }')
+    put('web/src/App.vue', '<template><div style="color: var(--c-text)"/></template><script>const x = "#abcdef"</script><style>.a { color: #ff0000; background: rgba(0, 0, 0, .5) } /* #123456 */</style>')
+    put('web/src/ok.css', '.b { color: var(--c-primary) }')
+    put('web/src/App.test.tsx', 'expect("#fff")')
+    put('web/node_modules/x/a.css', '.c { color: #000 }')
+    put('web/index.html', '<meta name="viewport" content="width=device-width">')
+    expect(styleDrift(d)).toEqual(['web/src/App.vue：#ff0000、rgba(0, 0, 0, .5)'])
+    put('web/src/wide.css', '.p { width: 960px; max-width: 1200px; min-width: 300px } .q { min-width: 500px }')
+    put('web/index.html', '<title>x</title>')
+    expect(styleDrift(d)).toEqual(['web/src/App.vue：#ff0000、rgba(0, 0, 0, .5)', 'web/src/wide.css：寫死寬度 width: 960px、寫死寬度 min-width: 500px', 'web/index.html：沒有 viewport meta，手機會縮成桌機版'])
+    expect(styleDrift(join(d, 'nope'))).toEqual([])
+  })
 })

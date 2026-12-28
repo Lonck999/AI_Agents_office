@@ -9,7 +9,7 @@
 //   - 有畫面的小功能合起來、測試過了之後，測試員照驗收條件寫瀏覽器測試步驟；遙控用的 Claude Code 照著點，結果交回來
 //     （AI 辦公室的沙盒裡開不了瀏覽器，所以瀏覽器那一步不在這裡跑）；沒過就交給負責的人修，最多 3 輪
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { designChoices, ROLE_NAME } from '../src/domain/flow.ts'
 import type { Beat, ChiefIssue, ChiefReport, DevRole, DevSlice, DevTask, Flow, FlowCard, FlowRole, Project, QaPlan } from '../src/domain/types.ts'
@@ -119,6 +119,43 @@ export function qaCardText(title: string, full: string, branch: string, plan: Qa
 /** 回覆是不是「通過」 */
 export const qaPassed = (text: string) => /^\s*(全部)?(通過|pass(ed)?)/i.test(text) && !/沒過|不通過|失敗/.test(text)
 
+/** 設計規範（2026-12-28）：先定主題和規則再畫畫面，整個專案才統一 */
+const DESIGN_SYSTEM_NEW = `1. DESIGN.md（設計規範）：
+   - 主題：一句話講這個產品給人的感覺、3 個關鍵字，照需求文件的使用者和用途挑（不要預設成灰白後台風）
+   - 顏色：主色、強調色最多各一個，加上中性色階（背景、表面、邊框、文字主次）和語意色（成功、警告、錯誤）；寫清楚強調色只用在哪裡；文字和背景的對比要夠（WCAG AA）
+   - 字體：字體堆疊（系統字或一般電腦都有的字，不要連外部字型）、最多 5 級字級和行高
+   - 間距（4 或 8 的倍數一套）、圓角、陰影各一套
+   - 元件規則：按鈕（主要、次要、危險）、輸入框、卡片、清單列、提示訊息、空狀態、對話框，各自的樣子和 hover、focus、disabled、載入中
+   - 版面和 RWD：手機優先（mobile-first），斷點：手機 <640px、平板 640～1023px、桌機 ≥1024px；每種寬度的排法（欄數、導覽列怎麼收、表格在手機怎麼顯示）、內容最大寬度；按得到的東西至少 44×44px；輸入框字級至少 16px（手機才不會自動放大）
+   - 不要做的事（例如：不要每個區塊都加陰影、不要混用圓角、不要寫死寬度）
+   - 需求沒有指定風格時，主題做 A、B 兩套讓局長選（寫進「## 待局長選」第 1 題，畫面稿加一個切換主題的按鈕）
+2. tokens.css：把 DESIGN.md 寫成 CSS 變數（:root，斷點寫在註解裡），加上元件的基本 class（例如 .btn、.btn-primary、.input、.card）和版面 class（例如 .container 有最大寬度和左右留白），前端會直接拿去用`
+const DESIGN_SYSTEM_KEEP = `1. DESIGN.md、tokens.css 已經有了：照現有的規範做，不要換主題、不要改現有的變數。真的缺（例如新元件）才加，加的寫進 DESIGN.md
+2. 新的畫面只用現有的變數和元件 class`
+const FE_STYLE = '樣式照設計規範：把 docs/design/tokens.css 複製到 web/ 裡（例如 web/src/styles/tokens.css，已經有就照設計稿更新）並全域載入；顏色、字級、間距、圓角、陰影都用裡面的 CSS 變數，按鈕、輸入框、卡片用規範的元件 class，不要另外寫死。要 RWD：照 DESIGN.md 的斷點，手機（375px）到桌機（1280px）都能用、不能橫向捲動；不要寫死寬度（用 max-width、%、flex、grid），web/index.html 要有 <meta name="viewport" content="width=device-width, initial-scale=1">。'
+/** 前端樣式有沒有寫死顏色（沒用 tokens 的變數）、寫死 400px 以上的寬度、web/index.html 缺 viewport：回傳「檔案：問題」，最多 10 筆；tokens 檔和測試不算 */
+export function styleDrift(dir: string): string[] {
+  const root = join(dir, 'web'), out: string[] = []
+  const walk = (d: string) => {
+    let names: string[] = []
+    try { names = readdirSync(d) } catch { return }
+    for (const n of names) {
+      if (out.length >= 10) return
+      if (n === 'node_modules' || n === 'dist' || n.startsWith('.')) continue
+      const p = join(d, n)
+      let st; try { st = statSync(p) } catch { continue }
+      if (st.isDirectory()) { walk(p); continue }
+      if (!/\.(css|scss|vue|tsx|jsx)$/.test(n) || /tokens\.(s?css)$/.test(n) || /\.(test|spec)\./.test(n)) continue
+      const text = readFileSync(p, 'utf8').replace(/<script[\s\S]*?<\/script>/g, '').replace(/\/\*[\s\S]*?\*\//g, '')
+      const hits = [...new Set(text.match(/#[0-9a-fA-F]{3,8}\b|\brgba?\(\s*\d[^)]*\)|\bhsla?\(\s*\d[^)]*\)/g) || [])]
+      const wide = [...new Set([...text.matchAll(/(?<![-\w])(?:min-)?width\s*:\s*(\d{3,})px/g)].filter(m => Number(m[1]) >= 400).map(m => m[0].replace(/\s+/g, ' ')))] // 寫死的寬度，手機會被撐開（max-width 不算）
+      if (hits.length || wide.length) out.push(`${p.slice(dir.length + 1)}：${[...hits.slice(0, 4), ...wide.slice(0, 2).map(w => `寫死寬度 ${w}`)].join('、')}`)
+    }
+  }
+  walk(root)
+  try { if (!/name=["']viewport["']/.test(readFileSync(join(root, 'index.html'), 'utf8'))) out.push('web/index.html：沒有 viewport meta，手機會縮成桌機版') } catch { /* 沒有 web/index.html（例如不是 Vite 專案）就不檢查 */ }
+  return out
+}
 /** 切法卡片上的預估：幾個小功能、幾次瀏覽器測試；多的話提示可以分批 */
 export function sliceEstimate(slices: DevSlice[], tasks: DevTask[]) {
   const ui = slices.filter(s => tasks.some(t => t.slice === s.id && t.role === 'fe')).length
@@ -414,11 +451,12 @@ ${context(f)}
 
 你的工作：${t.title}\n${t.detail}
 ${f.dev!.slices ? `\n之後會照這些小功能一個一個做，線框要標出每一頁屬於哪個小功能：\n${slicesText(f.dev!.slices)}\n` : ''}${feedback ? `\n局長對上一版設計的意見（一定要照著改）：\n${feedback}\n` : ''}
-${f.change ? 'docs/design/ 已經有上一版：在上面加這次的部分，其他保留。\n' : ''}請在 docs/design/ 做：
-1. README.md：頁面清單、每頁的用途和主要元件、操作流程（可以用 Mermaid）
-2. index.html：一個檔案的可點擊線框原型（純 HTML＋CSS＋少量 JS，不要外部資源、不要連網路），各頁之間可以切換，標出按鈕、表單、錯誤和空狀態
-3. 需求文件的未決事項裡註明「交給設計師」的畫面問題：各做 A、B 兩種版本放進線框讓局長比較。README.md 加一節「## 待局長選」，每題一行，格式：「1. 題目：A 是…；B 是…（推薦 A：理由）」。沒有要選的就不要寫這一節
-${feedback ? '4. 局長的意見裡選了版本的題目：線框只留選定的版本、刪掉另一版，把那一題從「## 待局長選」移到「## 已選定」，寫明局長選了哪一版\n' : ''}只動 docs/design/。
+${f.change ? 'docs/design/ 已經有上一版：在上面加這次的部分，其他保留。\n' : ''}請在 docs/design/ 做（先定設計規範，所有畫面都照它做，整個專案才會統一）：
+${existsSync(join(dir, 'docs/design/DESIGN.md')) ? DESIGN_SYSTEM_KEEP : DESIGN_SYSTEM_NEW}
+3. README.md：頁面清單、每頁的用途和主要元件、操作流程（可以用 Mermaid）
+4. index.html：一個檔案的可點擊畫面稿（純 HTML＋CSS＋少量 JS，不要外部資源、不要連網路），用 <link rel="stylesheet" href="tokens.css"> 載入規範，只用 tokens.css 的變數和元件 class，不要另外寫死顏色、字級、間距。要有主題的樣子（照規範的顏色、字體、圓角），不是灰色線框。各頁之間可以切換，按鈕、表單、錯誤、空狀態、載入中都要畫出來。畫面稿本身要 RWD（有 viewport meta），上方加「手機／桌機」切換，把畫面寬度切成 375px 和 1280px，兩種都要排得好看
+5. 需求文件的未決事項裡註明「交給設計師」的畫面問題：各做 A、B 兩種版本放進畫面稿讓局長比較。README.md 加一節「## 待局長選」，每題一行，格式：「1. 題目：A 是…；B 是…（推薦 A：理由）」。沒有要選的就不要寫這一節
+${feedback ? '6. 局長的意見裡選了版本的題目：畫面稿只留選定的版本、刪掉另一版（選的是主題就把 tokens.css、DESIGN.md 改成那一套），把那一題從「## 待局長選」移到「## 已選定」，寫明局長選了哪一版\n' : ''}只動 docs/design/。
 
 ${rules('design')}`)
     })
@@ -430,7 +468,7 @@ ${rules('design')}`)
     g.dev!.designChoices = choices.length ? choices : undefined
     c.beat(g, { actor: 'design', kind: 'lounge' })
     const ask = choices.length ? `\n\n有 ${choices.length} 題要你選版本：\n${choices.join('\n')}\n回覆選哪一版（例如「1A、2B」），設計師改好再給你看；直接按「同意設計」＝全部照設計師推薦的版本。` : ''
-    c.cards(g, 'design', [`「${f.project}」的設計${feedback ? '改好了' : '好了'}（頁面清單、流程和可以點的線框）。請到 2F 會議室看，沒問題按「同意設計」，要改就回覆意見。${ask}`], 'approval', { action: 'design', taskId })
+    c.cards(g, 'design', [`「${f.project}」的設計${feedback ? '改好了' : '好了'}（設計規範、頁面清單、流程和可以點的畫面稿）。請到 2F 會議室看，沒問題按「同意設計」，要改就回覆意見。${ask}`], 'approval', { action: 'design', taskId })
     c.save(g)
   }
   function approveDesign(id: string, taskId: string) {
@@ -502,8 +540,8 @@ ${rules('design')}`)
     const designNote = early ? '\n設計稿還沒被局長同意：這次先不要做畫面，只做資料、狀態、API client 這些不用畫面的部分。' : ''
     const picked = role === 'fe' && !early && f.dev!.designChoices?.length ? '設計稿「待局長選」的題目，局長同意照設計師推薦的版本做，另一版不要做，也不用再問。' : ''
     const what = part === 'own'
-      ? (split ? `這次先做「不需要${dep}」的部分（${dep}還在做）；需要串接${dep}的地方先留介面或假資料，標 TODO。${designNote}` : `把這件工作完整做完，附上測試。${role === 'fe' && taskOf(f, 'design') ? '照 docs/design/ 做畫面。' + picked : ''}`)
-      : `${dep}做完了，他的分支已經合進你的資料夾。現在把需要串接${dep}的部分接上，拿掉假資料和 TODO，附上測試。${role === 'fe' ? '設計稿已同意，照 docs/design/ 做畫面。' + picked : ''}`
+      ? (split ? `這次先做「不需要${dep}」的部分（${dep}還在做）；需要串接${dep}的地方先留介面或假資料，標 TODO。${designNote}` : `把這件工作完整做完，附上測試。${role === 'fe' && taskOf(f, 'design') ? '照 docs/design/ 做畫面。' + FE_STYLE + picked : ''}`)
+      : `${dep}做完了，他的分支已經合進你的資料夾。現在把需要串接${dep}的部分接上，拿掉假資料和 TODO，附上測試。${role === 'fe' ? '設計稿已同意，照 docs/design/ 做畫面。' + FE_STYLE + picked : ''}`
     const res = await slots.run(() => patch(id, taskId, { status: 'queued', note: '排隊中（同時最多 2 個 AI 在跑）' }), () => {
       patch(id, taskId, { status: 'coding', note: part === 'own' ? '寫自己的部分' : `串接${dep}`, startedAt: t.startedAt || now() })
       return ai(dir, `你是「${f.dept}科」的${ROLE_NAME[role]}工程師。
@@ -588,13 +626,15 @@ ${rules(role)}`)
     const m = await c.ws.merge(dir, f.dept || '', '設計', ROLE_BRANCH.fe)
     if (!m.ok) return conflict(id, taskId, ROLE_BRANCH.fe, m.conflicts)
     const g = c.get(id)!; c.beat(g, { actor: 'design', kind: 'visit', target: 'fe' }); c.save(g)
+    const drift = styleDrift(dir)
     const res = await slots.run(() => patch(id, taskId, { status: 'queued', note: '排隊等驗收' }), () => {
       patch(id, taskId, { status: 'checking', note: '驗收前端畫面' })
-      return ai(dir, `你是「${f.dept}科」的 UI/UX 設計師。前端照你的設計稿（docs/design/）做好了 web/，請只讀程式碼驗收：頁面有沒有齊、元件和流程跟設計一不一致、錯誤和空狀態有沒有做。
-${scope(f)}${sliceOf(f) ? '只驗收這個小功能的畫面，後面才要做的頁面還沒有是正常的。\n' : ''}不要改任何檔案。最後一行只輸出 JSON：{"ok": true 或 false, "summary": "不一致的地方（條列在一行內）"}`)
+      return ai(dir, `你是「${f.dept}科」的 UI/UX 設計師。前端照你的設計稿（docs/design/）做好了 web/，請只讀程式碼驗收：頁面有沒有齊、元件和流程跟設計一不一致、錯誤和空狀態有沒有做，還有有沒有照設計規範（docs/design/DESIGN.md、tokens.css）：顏色、字級、間距、圓角都用變數，同一種元件（按鈕、輸入框、卡片、提示）每頁長得一樣，RWD 照規範的斷點做（手機不會橫向捲動、按鈕夠大）。
+${drift.length ? `機器檢查找到寫死、沒用變數的樣式（一定要列進不一致）：\n${drift.join('\n')}\n` : ''}${scope(f)}${sliceOf(f) ? '只驗收這個小功能的畫面，後面才要做的頁面還沒有是正常的。\n' : ''}不要改任何檔案。最後一行只輸出 JSON：{"ok": true 或 false, "summary": "不一致的地方（條列在一行內）"}`)
     })
     if (res.limit || !res.ok) return stuck(id, taskId, res, '驗收')
     const j = lastJSON(res.text)
+    if (drift.length && j.ok !== false) Object.assign(j, { ok: false, summary: [j.summary, `樣式寫死沒用變數：${drift.slice(0, 5).join('；')}`].filter(Boolean).join('；') }) // 機器檢查到的不能放過
     if (j.ok === false && j.summary) {
       // 不一致：設計走去找前端改（💬），前端照意見改完、自我檢查過了會再驗收一次；最多 3 輪，還不行就問局長
       const round = (task(id, taskId)!.tries || 0) + 1
@@ -697,7 +737,8 @@ ${last}
 3. steps：照使用者真的會做的順序，每條驗收條件至少一步。每步寫「做什麼」（點哪個按鈕、在哪一格輸入什麼）和「應該看到什麼」（看得到、可以檢查的結果）。
 4. 正常的流程之外也要測：必填沒填就送出、輸入不合規定的值、沒有資料時的畫面、重新整理後資料還在不在（有存資料的話）。
 5. 只用畫面上看得到的字描述（按鈕文字、標題、提示文字），不要寫程式裡的變數、class 或 id。看程式確認那些字真的會出現在畫面上，不確定的就不要寫。
-6. 只測這個小功能和它會影響到的地方，最多 20 步。
+6. 有畫面的話，最後加 1～2 步用手機寬度（把瀏覽器寬度調成 375px）看主要畫面：不會橫向捲動、字讀得到、按鈕按得到。
+7. 只測這個小功能和它會影響到的地方，最多 20 步。
 不要改任何檔案，也不要裝套件。回覆用台灣繁體中文。最後一行只輸出 JSON（寫在同一行）：{"start": [{"dir": "server", "script": "dev", "port": 3000}, {"dir": "web", "script": "dev", "port": 5173}], "url": "http://localhost:5173/", "steps": [{"do": "做什麼", "expect": "應該看到什麼"}]}`)
     })
     if (res.limit || !res.ok) return stuck(id, taskId, res, '寫測試步驟')
