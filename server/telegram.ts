@@ -6,7 +6,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { parseEnv } from 'node:util'
-import { ROLE_NAME, STAGE_TEXT } from '../src/domain/flow.ts'
+import { ROLE_NAME, STAGE_TEXT, stageText } from '../src/domain/flow.ts'
 import { ISSUE_KINDS } from '../src/domain/chief.ts'
 import type { ChiefPattern, ChiefReport, Flow } from '../src/domain/types.ts'
 
@@ -215,10 +215,10 @@ export function createTelegram(d: TgDeps) {
     try { return await r || `#${target} 收到。` } finally { void sync() }
   }
   function status() {
-    const fs = d.flows(), wait = items().filter(x => st.nums[x.key])
+    const fs = d.flows(), reps = d.reports(), wait = items().filter(x => st.nums[x.key])
     return (fs.map(f => {
       const sl = f.dev?.slices || [], n = sl.filter(s => s.status === 'done').length, doing = f.stage === 'dev' && sl.find(s => s.id === f.dev!.slice)
-      return `【${f.project}】${STAGE_TEXT[f.stage]}${sl.length ? `，小功能 ${n}/${sl.length}` : ''}${doing ? `，正在做「${doing.title}」` : ''}${f.busy ? `\n　${f.busy}` : ''}${f.error ? `\n　⚠️ ${f.error}` : ''}`
+      return `【${f.project}】${stageText(f, reps)}${sl.length ? `，小功能 ${n}/${sl.length}` : ''}${doing ? `，正在做「${doing.title}」` : ''}${f.busy ? `\n　${f.busy}` : ''}${f.error ? `\n　⚠️ ${f.error}` : ''}`
     }).join('\n') || '現在沒有專案。') + `\n\n${wait.length ? '在等你：\n\n' + wait.map(x => full(x, st.nums[x.key])).join('\n\n') : '沒有事在等你。'}`
   }
   /** 每晚送一次副局長摘要；沒事就不送 */

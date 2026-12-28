@@ -1,5 +1,5 @@
 // 工作流程的共用規則（純函式）：角色名稱、要局長處理的卡片、動畫的時間軸
-import type { Beat, DevStatus, DevTask, Flow, FlowCard, FlowRole } from './types'
+import type { Beat, ChiefReport, DevStatus, DevTask, Flow, FlowCard, FlowRole } from './types'
 
 export const ROLE_NAME: Record<FlowRole | 'sorter' | 'chief', string> = { sorter: '分類', pm: 'PM', sa: 'SA', design: '設計', db: '資料庫', be: '後端', fe: '前端', qa: '測試', chief: '科長' }
 /** 目前只有工作科有 PM、SA（其他科室的團隊之後再定） */
@@ -29,6 +29,15 @@ export const STAGE_TEXT: Record<Flow['stage'], string> = {
   sort: '分類中', repo: '等你確認科室和 repo', creating: '建 repo 中', 'pm-ask': 'PM 在問需求', 'sa-plan': 'SA 規劃中',
   'sa-ask': 'SA 有疑問，PM 在問你', review: '架構等你確認', approved: '架構已同意，準備開工', 'no-team': '這個科室還沒有團隊',
   dev: '開發中', 'pr-ask': '寫完了，等你同意 push 並開 PR', pr: 'PR 已開，交給科長', change: 'PM 在看你的回報', 'change-ask': 'PM 有問題要問你',
+}
+
+/** 流程現在的狀態文字；PR 開好之後看科長的報告：合併了就寫已合併，不要一直寫「交給科長」 */
+export function stageText(f: Pick<Flow, 'stage' | 'dev'>, reports: Pick<ChiefReport, 'url' | 'state'>[] = []) {
+  if (f.stage !== 'pr' || !f.dev?.pr) return STAGE_TEXT[f.stage]
+  const r = reports.find(x => x.url === f.dev!.pr)
+  if (r?.state === 'merged') return 'PR 已合併，可以回報 bug 或加功能'
+  if (r?.state === 'closed') return 'PR 已經不是開啟狀態（合併或關掉了），可以回報 bug 或加功能'
+  return STAGE_TEXT[f.stage]
 }
 
 // ---------- 動畫時間軸：同一個 beat 不管畫面重蓋幾次，位置都只看「開始後過了幾秒」 ----------
