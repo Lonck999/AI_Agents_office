@@ -166,4 +166,12 @@ export const DECISIONS: Decision[] = [
       '開工時只把指派到的 skill 包成暫存 plugin 交給 agent（--plugin-dir，加上每個 skill 的 --add-dir，references/ 才讀得到），做完刪掉；提示詞明講要先載入哪幾個。',
     ],
   },
+  {
+    date: '2026-12-28',
+    topic: '設計驗收加 impeccable 機器檢查（局長在 Telegram 同意）',
+    items: [
+      '設計驗收前先跑 impeccable detect（pbakaus/impeccable，Apache-2.0，固定 4.13.21 版裝在辦公室的 node_modules）：用固定規則抓漸層字、紫色系、對比不足、過度使用的字型這類「AI 味」，不用 AI、不連網，只讀檔案不執行專案的程式。',
+      '找到的交給設計師對照設計規範判斷：規範沒有刻意這樣設計的就退回前端；是規範選的就放過並寫理由。跟寫死顏色那道不同，這道不強制退回，因為有些規則（例如字型）是品味問題。',
+    ],
+  },
 ]

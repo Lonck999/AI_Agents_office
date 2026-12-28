@@ -9,8 +9,9 @@
 //   - 有畫面的小功能合起來、測試過了之後，測試員照驗收條件寫瀏覽器測試步驟；遙控用的 Claude Code 照著點，結果交回來
 //     （AI 辦公室的沙盒裡開不了瀏覽器，所以瀏覽器那一步不在這裡跑）；沒過就交給負責的人修，最多 3 輪
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { cpSync, existsSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
-import { join } from 'node:path'
+import { spawnSync } from 'node:child_process'
+import { cpSync, existsSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs'
+import { join, relative } from 'node:path'
 import { designChoices, ROLE_NAME } from '../src/domain/flow.ts'
 import type { Beat, ChiefIssue, ChiefReport, DevRole, DevSlice, DevTask, Flow, FlowCard, FlowRole, Project, QaPlan } from '../src/domain/types.ts'
 import type { Config } from './config.ts'
@@ -170,6 +171,22 @@ export function styleDrift(dir: string): string[] {
   walk(root)
   try { if (!/name=["']viewport["']/.test(readFileSync(join(root, 'index.html'), 'utf8'))) out.push('web/index.html：沒有 viewport meta，手機會縮成桌機版') } catch { /* 沒有 web/index.html（例如不是 Vite 專案）就不檢查 */ }
   return out
+}
+/** impeccable（pbakaus/impeccable，Apache-2.0）的 detect：用固定規則抓「一看就是 AI 做的」樣式（漸層字、紫色系、對比不足、過度使用的字型…），不用 AI、不連網；只讀檔案不執行專案的程式。沒裝或跑不動就當沒找到 */
+const IMPECCABLE = join(import.meta.dirname, '..', 'node_modules', 'impeccable', 'cli', 'bin', 'cli.js')
+export function slopCheck(dir: string, cli = IMPECCABLE): string[] {
+  if (!existsSync(join(dir, 'web')) || !existsSync(cli)) return []
+  const r = spawnSync(process.execPath, [cli, 'detect', '--json', 'web'], { cwd: dir, encoding: 'utf8', timeout: 60_000 })
+  let list: unknown
+  try { list = JSON.parse(r.stdout) } catch { return [] }
+  if (!Array.isArray(list)) return []
+  const seen = new Map<string, string>()
+  for (const x of list as { antipattern?: string, name?: string, file?: string, line?: number, snippet?: string }[]) {
+    const file = relative(realpathSync(dir), String(x.file || ''))
+    const key = `${file}|${x.antipattern}` // 同一個檔案同一種問題只列一次
+    if (!seen.has(key)) seen.set(key, `${file}${x.line ? ':' + x.line : ''}：${x.name || x.antipattern}${x.snippet ? `（${x.snippet}）` : ''}`)
+  }
+  return [...seen.values()].slice(0, 10)
 }
 /** 切法卡片上的預估：幾個小功能、幾次瀏覽器測試；多的話提示可以分批 */
 /** 切法卡片上列出指派的 skill（沒有就不寫） */
@@ -658,11 +675,11 @@ ${rules(role)}`, t.skills)
     const m = await c.ws.merge(dir, f.dept || '', '設計', ROLE_BRANCH.fe)
     if (!m.ok) return conflict(id, taskId, ROLE_BRANCH.fe, m.conflicts)
     const g = c.get(id)!; c.beat(g, { actor: 'design', kind: 'visit', target: 'fe' }); c.save(g)
-    const drift = styleDrift(dir)
+    const drift = styleDrift(dir), slop = slopCheck(dir)
     const res = await slots.run(() => patch(id, taskId, { status: 'queued', note: '排隊等驗收' }), () => {
       patch(id, taskId, { status: 'checking', note: '驗收前端畫面' })
       return ai(dir, `你是「${f.dept}科」的 UI/UX 設計師。前端照你的設計稿（docs/design/）做好了 web/，請只讀程式碼驗收：頁面有沒有齊、元件和流程跟設計一不一致、錯誤和空狀態有沒有做，還有有沒有照設計規範（docs/design/DESIGN.md、tokens.css）：顏色、字級、間距、圓角都用變數，同一種元件（按鈕、輸入框、卡片、提示）每頁長得一樣，RWD 照規範的斷點做（手機不會橫向捲動、按鈕夠大），遇到${WORST_CASE}，畫面會不會爆版（看程式有沒有處理截斷、換行、空狀態、分頁、數字格式）。
-${drift.length ? `機器檢查找到寫死、沒用變數的樣式（一定要列進不一致）：\n${drift.join('\n')}\n` : ''}${scope(f)}${sliceOf(f) ? '只驗收這個小功能的畫面，後面才要做的頁面還沒有是正常的。\n' : ''}不要改任何檔案。最後一行只輸出 JSON：{"ok": true 或 false, "summary": "不一致的地方（條列在一行內）"}`, roleSkills(f, 'design'))
+${drift.length ? `機器檢查找到寫死、沒用變數的樣式（一定要列進不一致）：\n${drift.join('\n')}\n` : ''}${slop.length ? `另一個機器檢查（impeccable）找到常見的「AI 味」樣式：\n${slop.join('\n')}\n對照設計規範判斷：規範沒有刻意這樣設計的就列進不一致；是規範選的（例如規範本來就用這個字型或顏色）就放過，在 summary 寫一句理由。\n` : ''}${scope(f)}${sliceOf(f) ? '只驗收這個小功能的畫面，後面才要做的頁面還沒有是正常的。\n' : ''}不要改任何檔案。最後一行只輸出 JSON：{"ok": true 或 false, "summary": "不一致的地方（條列在一行內）"}`, roleSkills(f, 'design'))
     })
     if (res.limit || !res.ok) return stuck(id, taskId, res, '驗收')
     const j = lastJSON(res.text)
