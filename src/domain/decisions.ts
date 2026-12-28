@@ -156,4 +156,14 @@ export const DECISIONS: Decision[] = [
       '極端資料（參考 emilkowalski/skills 的 break-ui）：畫面稿有「示範資料／極端資料」切換，設計驗收和瀏覽器測試都看超長文字、0 筆、1 筆、很多筆、大數字、emoji 會不會爆版。',
     ],
   },
+  {
+    date: '2026-12-28',
+    topic: '辦公室的 agent 用局長本機的 skill，SA 指派（局長在 Telegram 決定）',
+    items: [
+      '拿掉 --safe-mode，留 --restricted、--strict-mcp-config 和沙盒：使用者和專案的設定、CLAUDE.md、專案裡的 skill、外掛、hook、MCP 都不會載入（實測）。',
+      '每個人用自己本機 ~/.claude/skills 的 skill；適合哪些角色在 1F 服務大廳勾，存在本機設定，不改 skill 本身。',
+      'SA 切小功能時，只能從那個角色勾過的 skill 指派（工程師寫在任務上，設計師、測試員寫在最外層），切法卡片會列出來；清單外的名稱直接丟掉。',
+      '開工時只把指派到的 skill 包成暫存 plugin 交給 agent（--plugin-dir，加上每個 skill 的 --add-dir，references/ 才讀得到），做完刪掉；提示詞明講要先載入哪幾個。',
+    ],
+  },
 ]

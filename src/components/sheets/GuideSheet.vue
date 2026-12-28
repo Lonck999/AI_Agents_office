@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SkillRoles from '../SkillRoles.vue'
 import { computed, onUnmounted } from 'vue'
 import { useOffice } from '../../composables/useOffice'
 import { isLocal, setup } from '../../composables/useLocal'
@@ -46,6 +47,7 @@ const steps: Step[] = isLocal.value ? localSteps : host
       <h4>你的 AI 與 GitHub</h4>
       <p class="ro">AI：{{ aiName[setup.state?.ai?.provider || ''] || setup.state?.ai?.provider }}・GitHub：{{ setup.state?.github?.owner }} 的 Project #{{ setup.state?.github?.projectNumber }}</p>
       <button class="btn" type="button" @click="setup.editing = true">重新設定</button>
+      <SkillRoles />
     </template>
     <h4>使用說明</h4>
   </template>

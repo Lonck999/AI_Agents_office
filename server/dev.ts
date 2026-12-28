@@ -15,6 +15,7 @@ import { designChoices, ROLE_NAME } from '../src/domain/flow.ts'
 import type { Beat, ChiefIssue, ChiefReport, DevRole, DevSlice, DevTask, Flow, FlowCard, FlowRole, Project, QaPlan } from '../src/domain/types.ts'
 import type { Config } from './config.ts'
 import { code, LIMITS, type CodeResult } from './coder.ts'
+import { allowedByRole, listSkills, pickSkills, skillNote, type SkillInfo } from './skills.ts'
 import { run } from './run.ts'
 import { createVerify, type Verify } from './verify.ts'
 import { ROLE_BRANCH, type Workspace } from './workspace.ts'
@@ -31,6 +32,8 @@ export interface DevCtx {
   ws: Workspace
   /** 測試用：換掉真的 AI */
   coder?: (dir: string, prompt: string) => Promise<CodeResult>
+  /** 測試用：每個角色可以用的 skill（不給就掃本機 ~/.claude/skills，照 config.skills 的勾選） */
+  skills?: () => Partial<Record<DevRole, SkillInfo[]>>
   /** 測試用：換掉真的跑測試 */
   verify?: Verify
   /** 測試用：換掉 gh 開 PR；回傳 PR 網址 */
@@ -169,6 +172,13 @@ export function styleDrift(dir: string): string[] {
   return out
 }
 /** 切法卡片上的預估：幾個小功能、幾次瀏覽器測試；多的話提示可以分批 */
+/** 切法卡片上列出指派的 skill（沒有就不寫） */
+export function skillsText(tasks: DevTask[], extra: Partial<Record<DevRole, string[]>> = {}) {
+  const by = new Map<DevRole, Set<string>>()
+  for (const t of tasks) for (const s of t.skills || []) by.set(t.role, (by.get(t.role) || new Set()).add(s))
+  for (const [r, v] of Object.entries(extra) as [DevRole, string[]][]) for (const s of v) by.set(r, (by.get(r) || new Set()).add(s))
+  return by.size ? `\n指派的 skill：${[...by].map(([r, v]) => `${ROLE_NAME[r]} ${[...v].join('、')}`).join('；')}` : ''
+}
 export function sliceEstimate(slices: DevSlice[], tasks: DevTask[]) {
   const ui = slices.filter(s => tasks.some(t => t.slice === s.id && t.role === 'fe')).length
   return `預估：共 ${slices.length} 個小功能${ui ? `，其中 ${ui} 個有畫面，要做 ${ui} 次瀏覽器測試` : '，都沒有畫面，不用瀏覽器測試'}。` +
@@ -193,7 +203,7 @@ export function firstN(text: string): number | null {
  * SA 切出來的小功能：照「要等誰」排好先後順序，每個小功能裡每個角色最多一件。
  * 串接順序固定 資料庫 → 後端 → 前端（這個小功能沒有的角色就跳過）；切壞了直接報錯，不會默默丟掉一部分。
  */
-export function normalizeSlices(raw: unknown, hasUI: boolean): { slices: DevSlice[]; tasks: DevTask[] } {
+export function normalizeSlices(raw: unknown, hasUI: boolean, allowed: Partial<Record<DevRole, SkillInfo[]>> = {}): { slices: DevSlice[]; tasks: DevTask[] } {
   type Raw = { title?: unknown; delivers?: unknown; demo?: unknown; accept?: unknown; blockedBy?: unknown; tasks?: unknown }
   const list = (Array.isArray(raw) ? raw : []).filter((x): x is Raw => !!x && typeof x === 'object')
   if (!list.length) fail('SA 沒有切出小功能')
@@ -204,12 +214,13 @@ export function normalizeSlices(raw: unknown, hasUI: boolean): { slices: DevSlic
     const id = rid(), title = text(x.title, 40) || `小功能 ${i + 1}`
     const accept = (Array.isArray(x.accept) ? x.accept : []).map(a => text(a, 200)).filter(Boolean).slice(0, 8)
     if (!accept.length) fail(`小功能「${title}」沒有驗收條件`)
-    const given = (Array.isArray(x.tasks) ? x.tasks : []) as ({ role?: unknown; title?: unknown; detail?: unknown } | null)[]
+    const given = (Array.isArray(x.tasks) ? x.tasks : []) as ({ role?: unknown; title?: unknown; detail?: unknown; skills?: unknown } | null)[]
     const roles = (['db', 'be', 'fe'] as const).filter(role => given.some(t => t?.role === role))
     if (!roles.length) fail(`小功能「${title}」沒有分工`)
     roles.forEach((role, k) => {
       const t = given.find(y => y?.role === role)
-      tasks.push({ id: rid(), role, slice: id, status: 'todo', waitFor: roles[k - 1], title: text(t?.title, 40) || `${title}：${ROLE_NAME[role]}`, detail: text(t?.detail, 2000) })
+      const skills = pickSkills(t?.skills, allowed[role] || [])
+      tasks.push({ id: rid(), role, slice: id, status: 'todo', waitFor: roles[k - 1], title: text(t?.title, 40) || `${title}：${ROLE_NAME[role]}`, detail: text(t?.detail, 2000), ...(skills ? { skills } : {}) })
     })
     return { id, title, delivers: text(x.delivers, 300), demo: text(x.demo, 300), accept, blockedBy: [], status: 'todo' }
   })
@@ -266,7 +277,13 @@ export function createDev(c: DevCtx) {
   const slots = createSlots(2)
   const testSlots = createSlots(2) // 跑測試不佔 AI 的名額，但也不要一次全開
   const runTests = c.verify || createVerify(c.dataDir)
-  const ai = (dir: string, prompt: string) => (c.coder ? c.coder(dir, prompt) : code(c.config(), c.dataDir, dir, prompt))
+  const allowed = (): Partial<Record<DevRole, SkillInfo[]>> => (c.skills ? c.skills() : allowedByRole(listSkills(), c.config().skills || {}))
+  const ai = (dir: string, prompt: string, skills: string[] = []) => {
+    const p = prompt + skillNote(skills, skills.length ? Object.values(allowed()).flat() : [])
+    return c.coder ? c.coder(dir, p) : code(c.config(), c.dataDir, dir, p, LIMITS, skills)
+  }
+  /** 設計師、測試員的 skill 在 dev.skills；工程師的在自己的任務上 */
+  const roleSkills = (f: Flow, role: DevRole) => f.dev?.skills?.[role] || []
   const repoOf = (f: Flow) => c.project(f)?.repo?.full || fail('這個專案還沒有 repo')
 
   /** 原子地改一件任務（中間不 await，不會蓋掉別的角色同時寫入的狀態） */
@@ -337,7 +354,9 @@ ${f.change.brief}
     c.save({ ...f, stage: 'dev', busy: 'SA 在切小功能…', error: undefined, dev: { branch, tasks: [], design: 'todo', sliceAsk: last || undefined } })
     await c.ws.ensure(full, branch)
     if (ch) await c.ws.reset(full, branch) // 切法同意之前沒人動工，這時候重設不會弄丟東西
-    const r = await c.askJSON<{ hasUI?: boolean; slices?: unknown }>(
+    const can = allowed()
+    const catalog = (['db', 'be', 'fe', 'design', 'qa'] as const).filter(r => can[r]?.length).map(r => `- ${ROLE_NAME[r]}：${can[r]!.map(s => `${s.name}（${s.description.slice(0, 120)}）`).join('；')}`).join('\n')
+    const r = await c.askJSON<{ hasUI?: boolean; slices?: unknown; skills?: { design?: unknown; qa?: unknown } }>(
 `你是「${f.dept}科」的 SA。${ch ? `專案做好之後，局長${ch.kind === 'bug' ? '回報了 bug' : '要加功能'}，PM 已經問清楚了。現在把這次要做的切成小功能，一個一個做完。` : '局長同意了你的架構，現在要把專案切成小功能，一個一個做完。'}
 
 ${context(f)}
@@ -352,14 +371,15 @@ ${ch?.kind === 'bug' ? '- 一個 bug 就是一個小功能，不要為了它順�
 - 分工：db 做 db/（資料表、migration、種子資料），be 做 server/（API），fe 做 web/（畫面）。這個小功能用不到的角色就不要列。
 - 資料很簡單的小專案（存一個 JSON 檔，或只有一兩張表、沒有 migration）整個專案都不要列 db，資料存取由 be 在 server/ 裡一起做；真的要用資料庫（多張表、關聯、migration）才分出 db。detail 寫具體要做什麼、交付什麼（條列）。
 - UI/UX 設計師會另外先做整個專案的線框。專案沒有畫面（例如純 API 或指令工具）就把 hasUI 設成 false。${ch ? '這次沒有新頁面、也沒有大改版面，一樣設成 false，前端照現有的畫面改。' : ''}
-- 用台灣繁體中文。
+${catalog ? `- skill：每個任務可以指派這個角色能用的 skill（tasks 的 skills，填名稱，最多 5 個），設計師和測試員的寫在最外層的 skills。只挑這次真的用得到的（技術對得上、做法用得到），用不到就不要填；清單外的不能填。各角色能用的：\n${catalog}\n` : ''}- 用台灣繁體中文。
 
-{"hasUI": true, "slices": [{"title": "短標題", "delivers": "做完使用者可以做到什麼", "demo": "怎麼展示", "accept": ["驗收條件"], "blockedBy": [], "tasks": [{"role": "db", "title": "短標題", "detail": "要做什麼"}, {"role": "be", ...}, {"role": "fe", ...}]}]}`)
-    const { slices, tasks } = normalizeSlices(r.slices, r.hasUI !== false)
+{"hasUI": true, "slices": [{"title": "短標題", "delivers": "做完使用者可以做到什麼", "demo": "怎麼展示", "accept": ["驗收條件"], "blockedBy": [], "tasks": [{"role": "db", "title": "短標題", "detail": "要做什麼"${catalog ? ', "skills": []' : ''}}, {"role": "be", ...}, {"role": "fe", ...}]}]${catalog ? ', "skills": {"design": [], "qa": []}' : ''}}`)
+    const { slices, tasks } = normalizeSlices(r.slices, r.hasUI !== false, can)
+    const extra = Object.fromEntries((['design', 'qa'] as const).map(k => [k, pickSkills(r.skills?.[k], can[k] || [])]).filter(([, v]) => v)) as Partial<Record<DevRole, string[]>>
     const g = c.get(id)!
     c.beat(g, { actor: 'sa', kind: 'lounge' })
-    c.cards(g, 'sa', [`「${f.project}」${ch ? `這次的「${ch.title}」` : ''}切成 ${slices.length} 個小功能，會照順序一個做完、測過再做下一個：\n${slicesText(slices)}\n\n${sliceEstimate(slices, tasks)}\n\n這樣切可以嗎？`], 'approval', { action: 'slices', auto: ch?.kind === 'bug' && !feedback ? `bug:${ch.n}` : undefined }) // 修 bug 的切法副局長可以代同意
-    c.save({ ...g, busy: undefined, dev: { ...g.dev!, slices, slice: slices[0].id, tasks, design: tasks.some(t => t.role === 'design') ? 'todo' : 'approved' } })
+    c.cards(g, 'sa', [`「${f.project}」${ch ? `這次的「${ch.title}」` : ''}切成 ${slices.length} 個小功能，會照順序一個做完、測過再做下一個：\n${slicesText(slices)}\n\n${sliceEstimate(slices, tasks)}${skillsText(tasks, extra)}\n\n這樣切可以嗎？`], 'approval', { action: 'slices', auto: ch?.kind === 'bug' && !feedback ? `bug:${ch.n}` : undefined }) // 修 bug 的切法副局長可以代同意
+    c.save({ ...g, busy: undefined, dev: { ...g.dev!, slices, slice: slices[0].id, tasks, skills: Object.keys(extra).length ? extra : undefined, design: tasks.some(t => t.role === 'design') ? 'todo' : 'approved' } })
   }
   /** 局長回「先做前 N 個」：只做前 N 個，其他的記在 later，PR 說明會列出來 */
   async function keepSlices(id: string, n: number) {
@@ -470,7 +490,7 @@ ${existsSync(join(dir, 'docs/design/DESIGN.md')) ? DESIGN_SYSTEM_KEEP : DESIGN_S
 5. 需求文件的未決事項裡註明「交給設計師」的畫面問題：各做 A、B 兩種版本放進畫面稿讓局長比較。README.md 加一節「## 待局長選」，每題一行，格式：「1. 題目：A 是…；B 是…（推薦 A：理由）」。沒有要選的就不要寫這一節
 ${feedback ? '6. 局長的意見裡選了版本的題目：畫面稿只留選定的版本、刪掉另一版（選的是主題就把 tokens.css、DESIGN.md 改成那一套），把那一題從「## 待局長選」移到「## 已選定」，寫明局長選了哪一版\n' : ''}只動 docs/design/（design-ref/ 是參考資料，不要改，做完後端會刪掉）。
 
-${rules('design')}`))
+${rules('design')}`, roleSkills(f, 'design')))
     })
     if (res.limit || !res.ok) return stuck(id, taskId, res, '設計')
     const sha = await c.ws.commit(dir, f.dept || '', '設計', feedback ? '設計：照意見修改' : '設計：頁面、流程、線框')
@@ -564,7 +584,7 @@ ${scope(f)}
 
 這次要做的：${what}
 ${f.change?.kind === 'bug' ? BUG_RULES : ''}${hint ? `\n局長給的提示：${hint}\n` : ''}
-${rules(role)}`)
+${rules(role)}`, t.skills)
     })
     if (res.limit || !res.ok) return stuck(id, taskId, res, part === 'own' ? '寫程式' : '串接')
     const q = lastJSON(res.text).ask?.trim()
@@ -608,7 +628,7 @@ ${scope(f)}
 ${TEST_RULES}
 發現問題就直接改好，改完重跑第 1 步。
 ${hint ? `\n一定要處理：${hint}\n` : ''}
-${rules(role)}`)
+${rules(role)}`, t.skills)
       })
       if (res.limit || !res.ok) return stuck(id, taskId, res, '自我檢查')
       const sha = await c.ws.commit(dir, f.dept || '', ROLE_NAME[role], `${t.title}：自我檢查`)
@@ -642,7 +662,7 @@ ${rules(role)}`)
     const res = await slots.run(() => patch(id, taskId, { status: 'queued', note: '排隊等驗收' }), () => {
       patch(id, taskId, { status: 'checking', note: '驗收前端畫面' })
       return ai(dir, `你是「${f.dept}科」的 UI/UX 設計師。前端照你的設計稿（docs/design/）做好了 web/，請只讀程式碼驗收：頁面有沒有齊、元件和流程跟設計一不一致、錯誤和空狀態有沒有做，還有有沒有照設計規範（docs/design/DESIGN.md、tokens.css）：顏色、字級、間距、圓角都用變數，同一種元件（按鈕、輸入框、卡片、提示）每頁長得一樣，RWD 照規範的斷點做（手機不會橫向捲動、按鈕夠大），遇到${WORST_CASE}，畫面會不會爆版（看程式有沒有處理截斷、換行、空狀態、分頁、數字格式）。
-${drift.length ? `機器檢查找到寫死、沒用變數的樣式（一定要列進不一致）：\n${drift.join('\n')}\n` : ''}${scope(f)}${sliceOf(f) ? '只驗收這個小功能的畫面，後面才要做的頁面還沒有是正常的。\n' : ''}不要改任何檔案。最後一行只輸出 JSON：{"ok": true 或 false, "summary": "不一致的地方（條列在一行內）"}`)
+${drift.length ? `機器檢查找到寫死、沒用變數的樣式（一定要列進不一致）：\n${drift.join('\n')}\n` : ''}${scope(f)}${sliceOf(f) ? '只驗收這個小功能的畫面，後面才要做的頁面還沒有是正常的。\n' : ''}不要改任何檔案。最後一行只輸出 JSON：{"ok": true 或 false, "summary": "不一致的地方（條列在一行內）"}`, roleSkills(f, 'design'))
     })
     if (res.limit || !res.ok) return stuck(id, taskId, res, '驗收')
     const j = lastJSON(res.text)
@@ -669,7 +689,7 @@ ${drift.length ? `機器檢查找到寫死、沒用變數的樣式（一定要�
     const f = c.get(id)!, t = task(id, taskId)!, dir = c.ws.dirOf(repoOf(f), t.role)
     const res = await slots.run(() => patch(id, taskId, { status: 'queued' }), () => {
       patch(id, taskId, { status: 'coding', note: '照意見修改' })
-      return ai(dir, `你是「${f.dept}科」的${ROLE_NAME[t.role]}工程師。照下面的意見修改：\n${hint}\n${scope(f)}\n${rules(t.role)}`)
+      return ai(dir, `你是「${f.dept}科」的${ROLE_NAME[t.role]}工程師。照下面的意見修改：\n${hint}\n${scope(f)}\n${rules(t.role)}`, t.skills)
     })
     if (res.limit || !res.ok) return stuck(id, taskId, res, '修改')
     const q = lastJSON(res.text).ask?.trim()
@@ -751,7 +771,7 @@ ${last}
 5. 只用畫面上看得到的字描述（按鈕文字、標題、提示文字），不要寫程式裡的變數、class 或 id。看程式確認那些字真的會出現在畫面上，不確定的就不要寫。
 6. 有畫面的話，最後加 1～2 步用手機寬度（把瀏覽器寬度調成 375px）看主要畫面：不會橫向捲動、字讀得到、按鈕按得到。
 7. 只測這個小功能和它會影響到的地方，最多 20 步。
-不要改任何檔案，也不要裝套件。回覆用台灣繁體中文。最後一行只輸出 JSON（寫在同一行）：{"start": [{"dir": "server", "script": "dev", "port": 3000}, {"dir": "web", "script": "dev", "port": 5173}], "url": "http://localhost:5173/", "steps": [{"do": "做什麼", "expect": "應該看到什麼"}]}`)
+不要改任何檔案，也不要裝套件。回覆用台灣繁體中文。最後一行只輸出 JSON（寫在同一行）：{"start": [{"dir": "server", "script": "dev", "port": 3000}, {"dir": "web", "script": "dev", "port": 5173}], "url": "http://localhost:5173/", "steps": [{"do": "做什麼", "expect": "應該看到什麼"}]}`, roleSkills(f, 'qa'))
     })
     if (res.limit || !res.ok) return stuck(id, taskId, res, '寫測試步驟')
     const plan = parsePlan(res.text, sha)

@@ -9,7 +9,8 @@ import { createWorkspace } from './workspace.ts'
 describe('寫程式的 AI 沙盒', () => {
   const args = claudeArgs('/x/data')
   it('一定開 restricted、不讀使用者設定和 MCP、不會跳權限詢問', () => {
-    for (const f of ['--restricted', '--safe-mode', '--strict-mcp-config', '--no-session-persistence']) expect(args).toContain(f)
+    for (const f of ['--restricted', '--strict-mcp-config', '--no-session-persistence']) expect(args).toContain(f)
+    expect(args[args.indexOf('--tools') + 1]).not.toContain('Skill') // 沒指派 skill 就沒有 Skill 工具
     expect(args[args.indexOf('--permission-mode') + 1]).toBe('dontAsk')
     expect(args[args.indexOf('--permission-prompts') + 1]).toBe('none')
     expect(args).not.toContain('--dangerously-skip-permissions')
@@ -58,5 +59,14 @@ describe('工作資料夾（本機 git，不連 GitHub）', () => {
     const m = await ws.merge(be, '工作', '後端', 'feat/db')
     expect(m.ok).toBe(false); if (!m.ok) expect(m.conflicts).toEqual(['README.md'])
     expect(readFileSync(join(be, 'README.md'), 'utf8')).toBe('be') // merge 已放棄，沒留下衝突標記
+  })
+})
+
+describe('指派的 skill 才交給 agent（2026-12-28）', () => {
+  it('有指派：多 --plugin-dir、--add-dir 和 Skill 工具；沙盒和 restricted 照舊', () => {
+    const a = claudeArgs('/x/data', 50, ['--plugin-dir', '/t/p', '--add-dir', '/s/vue'])
+    expect(a.slice(a.indexOf('--plugin-dir'), a.indexOf('--plugin-dir') + 4)).toEqual(['--plugin-dir', '/t/p', '--add-dir', '/s/vue'])
+    expect(a[a.indexOf('--tools') + 1]).toBe('Read,Edit,Write,Glob,Grep,Bash,Skill')
+    expect(a).toContain('Skill'); expect(a).toContain('--restricted'); expect(a).toContain('--strict-mcp-config')
   })
 })

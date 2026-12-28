@@ -8,6 +8,7 @@ import { basename, join, resolve } from 'node:path'
 import type { Config } from './config.ts'
 import { appendFileSync, mkdirSync } from 'node:fs'
 import { claudeStreamDone, lastStreamResult, run } from './run.ts'
+import { skillPlugin } from './skills.ts'
 
 export const LIMITS = { minutes: 15, turns: 50 }
 
@@ -40,12 +41,15 @@ export function sandboxSettings(dataDir: string) {
 }
 
 /** Claude Code 的參數（純函式，方便測試有沒有漏掉沙盒） */
-export function claudeArgs(dataDir: string, turns = LIMITS.turns) {
+export function claudeArgs(dataDir: string, turns = LIMITS.turns, skillArgs: string[] = []) {
+  // 不開 --safe-mode（2026-12-28）：要能用局長本機的 skill。--restricted 已經不讀使用者、專案的設定和 CLAUDE.md、專案裡的 skill，
+  // --strict-mcp-config 不接 MCP；skill 只有 skills.ts 包好、用 --plugin-dir 交進來的那幾個
+  const skill = skillArgs.length ? ['Skill'] : []
   return [
-    '-p', '--restricted', '--safe-mode', '--strict-mcp-config', '--no-session-persistence',
+    '-p', '--restricted', '--strict-mcp-config', '--no-session-persistence', ...skillArgs,
     '--settings', JSON.stringify(sandboxSettings(dataDir)),
-    '--tools', 'Read,Edit,Write,Glob,Grep,Bash',
-    '--allowedTools', 'Read', 'Edit', 'Write', 'Glob', 'Grep', ...BASH_ALLOW,
+    '--tools', ['Read', 'Edit', 'Write', 'Glob', 'Grep', 'Bash', ...skill].join(','),
+    '--allowedTools', 'Read', 'Edit', 'Write', 'Glob', 'Grep', ...skill, ...BASH_ALLOW,
     '--disallowedTools', 'WebFetch', 'WebSearch', 'Bash(git push:*)', 'Bash(git commit:*)', 'Bash(git merge:*)', 'Bash(curl:*)', 'Bash(rm:*)',
     '--permission-mode', 'dontAsk', '--permission-prompts', 'none',
     '--max-turns', String(turns), '--output-format', 'stream-json', '--verbose',
@@ -60,7 +64,7 @@ export interface CodeResult {
 }
 
 /** 在 dir（某個角色的 worktree）裡讓 AI 做一件事 */
-export async function code(cfg: Config, dataDir: string, dir: string, prompt: string, lim = LIMITS): Promise<CodeResult> {
+export async function code(cfg: Config, dataDir: string, dir: string, prompt: string, lim = LIMITS, skills: string[] = []): Promise<CodeResult> {
   if (cfg.ai?.provider !== 'claude-code') return { ok: false, text: '', turns: 0, error: '寫程式目前只支援 Claude Code（訂閱）。到 1F 服務大廳把 AI 換成 Claude Code。' }
   // 每次執行的過程都寫進 data/logs/ai/：卡住或逾時的時候，才看得到 AI 做到哪一步、哪個指令跑最久
   const logDir = join(dataDir, 'logs', 'ai'), log = join(logDir, `${new Date().toISOString().replace(/[:.]/g, '-')}-${basename(dir)}.log`)
@@ -69,7 +73,8 @@ export async function code(cfg: Config, dataDir: string, dir: string, prompt: st
   try { mkdirSync(logDir, { recursive: true }) } catch { /* 寫不了紀錄不影響工作 */ }
   const note = (s: string) => { try { appendFileSync(log, s) } catch { /* 同上 */ } }
   // npm 的快取放暫存資料夾（沙盒裡寫不進 ~/.npm）
-  const r = await run('claude', claudeArgs(dataDir, lim.turns), {
+  const plug = skillPlugin(skills)
+  const r = await run('claude', claudeArgs(dataDir, lim.turns, plug.args), {
     timeout: lim.minutes * 60e3, cwd: dir, input: prompt, doneWhen: claudeStreamDone,
     onData: d => { // 一行一個事件，前面加上第幾秒，分段收到的半行先留著
       pending += d
@@ -78,6 +83,7 @@ export async function code(cfg: Config, dataDir: string, dir: string, prompt: st
     },
     env: { npm_config_cache: join(tmpdir(), 'office-npm-cache') },
   })
+  plug.cleanup()
   note(`${pending}${pending ? '\n' : ''}${((Date.now() - t0) / 1000).toFixed(0)}s\t結束：${r.killed ? '逾時被砍' : r.ok ? '完成' : '出錯'}\n`)
   if (r.killed) return { ok: false, text: '', turns: 0, limit: 'time' }
   const j = lastStreamResult(r.out) as { result?: string; subtype?: string; num_turns?: number; is_error?: boolean } | null

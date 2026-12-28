@@ -7,6 +7,8 @@ import { extname, join, normalize, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createStore } from './store.ts'
 import { createConfig, KEY_PROVIDERS, publicConfig, type KeyProvider, type Provider } from './config.ts'
+import { listSkills, SKILL_ROLES } from './skills.ts'
+import type { DevRole } from '../src/domain/types.ts'
 import * as ai from './ai.ts'
 import * as github from './github.ts'
 import { createChief } from './chief.ts'
@@ -159,6 +161,15 @@ const routes: Record<string, Handler> = {
   },
   // ---------- 科長 ----------
   // ---------- 工作流程（分類 → PM → SA） ----------
+  // ---------- skill：每個 skill 適合哪些角色（SA 只能從勾過的指派） ----------
+  'GET /api/skills': async () => ({ roles: SKILL_ROLES, skills: listSkills().map(s => ({ name: s.name, description: s.description, roles: config.get().skills?.[s.name] || [] })) }),
+  'POST /api/skills': async req => {
+    const { name, roles } = await body(req)
+    if (!listSkills().some(s => s.name === name)) throw new Error('本機沒有這個 skill')
+    const pick = SKILL_ROLES.filter(r => Array.isArray(roles) && roles.includes(r)) as DevRole[]
+    config.update(c => { const skills = { ...c.skills }; if (pick.length) skills[String(name)] = pick; else delete skills[String(name)]; return { ...c, skills } })
+    return { ok: true }
+  },
   'POST /api/flow/start': async () => { flows.startNew(); return { ok: true } },
   'POST /api/flow/seen': async req => { const { id } = await body(req); flows.seen(String(id)); return { ok: true } },
   'POST /api/flow/sort': async req => { const { id, text } = await body(req); flows.sortAnswer(String(id), String(text || '')); return { ok: true } },
