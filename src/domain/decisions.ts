@@ -147,4 +147,13 @@ export const DECISIONS: Decision[] = [
       'RWD 是規範的一部分：手機優先，斷點手機 <640、平板 640～1023、桌機 ≥1024，按得到的東西至少 44px；畫面稿可以切手機／桌機看；機器檢查也抓寫死 400px 以上的寬度和缺 viewport；瀏覽器測試最後用 375px 寬看一次。',
     ],
   },
+  {
+    date: '2026-12-28',
+    topic: '設計師有參考資料可以查（局長在 Telegram 同意）',
+    items: [
+      '辦公室的 AI 是安全模式，不能用 skill，所以把 nextlevelbuilder/ui-ux-pro-max-skill 的 9 個資料表（產品類型、風格、配色、字體、UX 規則…，MIT）放進 server/design-ref/。設計師開工時複製進工作資料夾，先查產品類型再挑主題，DESIGN.md 寫查了什麼；commit 前刪掉，不進專案 repo。',
+      '設計規範加「不要像 AI 做的」規則（參考 anthropics/skills 的 frontend-design）。',
+      '極端資料（參考 emilkowalski/skills 的 break-ui）：畫面稿有「示範資料／極端資料」切換，設計驗收和瀏覽器測試都看超長文字、0 筆、1 筆、很多筆、大數字、emoji 會不會爆版。',
+    ],
+  },
 ]

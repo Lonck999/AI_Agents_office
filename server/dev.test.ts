@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -63,7 +63,7 @@ function office(opts: { reject?: boolean; /** 只有一個純後端的小功能 
   let flow: Flow = { id: 'p1', project: '記帳', stage: 'approved', dept: '工作', sort: { msgs: [] }, pm: { qa: [], requirements: '記帳' }, sa: { qa: [], feedback: [], rev: 1, plan: { stack: 'node', summary: 's', arch: 'a', flow: 'f' } }, cards: [], beats: [], updatedAt: '' }
   const proj = { id: 'p1', repo: { full: 'o/r', url: '' } } as unknown as Project
   let running = 0, maxRunning = 0, reviews = 0, opened = 0, pushed = 0, broken = false
-  const prompts: string[] = [], full: string[] = [], verified: string[] = []
+  const prompts: string[] = [], full: string[] = [], verified: string[] = [], refSeen: boolean[] = []
   // 假的 AI：在自己的資料夾寫一個檔案，回報測試通過；後端比資料庫早做完自己的部分（要等）
   const coder = async (dir: string, prompt: string): Promise<CodeResult> => {
     full.push(prompt); if (broken) { broken = false; return { ok: false, text: '', turns: 0, error: '斷線' } }
@@ -71,6 +71,7 @@ function office(opts: { reject?: boolean; /** 只有一個純後端的小功能 
     running++; maxRunning = Math.max(maxRunning, running); prompts.push(basename(dir) + ':' + prompt.slice(0, 40))
     const who = basename(dir)
     await sleep(who === 'db' ? 30 : 5)
+    if (who === 'design' && !prompt.includes('請只讀程式碼驗收')) refSeen.push(existsSync(join(dir, 'design-ref/ui-ux-pro-max/products.csv')))
     if (who === 'spec') { mkdirSync(join(dir, 'docs'), { recursive: true }); writeFileSync(join(dir, 'docs/spec.md'), '# spec') }
     else if (who === 'design' && opts.choices) { mkdirSync(join(dir, 'docs/design'), { recursive: true }); writeFileSync(join(dir, 'docs/design/README.md'), '# 設計\n\n## 待局長選\n1. 過期怎麼標：A 是整列紅底；B 是只有日期變紅（推薦 B：比較不吵）\n\n## 頁面\n- 首頁\n') }
     else if (prompt.includes('科」的測試員')) { running--; return { ok: true, text: '看完了\n{"start": [{"dir": "server", "script": "dev", "port": 3000}, {"dir": "web", "script": "dev", "port": 5173}], "url": "http://localhost:5173/", "steps": [{"do": "按「新增」", "expect": "看到剛記的那筆"}]}', turns: 1 } }
@@ -105,7 +106,7 @@ function office(opts: { reject?: boolean; /** 只有一個純後端的小功能 
       return { ok: true, out: 'ok' }
     },
   })
-  return { dev, ws, remote, prompts, full, verified, flow: () => flow, count: () => ({ reviews, maxRunning, opened, pushed }), fail: () => { broken = true } }
+  return { dev, ws, remote, prompts, full, verified, flow: () => flow, count: () => ({ reviews, maxRunning, opened, pushed, refSeen }), fail: () => { broken = true } }
 }
 
 describe('不清楚就回去問給任務的人', () => {
@@ -248,6 +249,8 @@ describe('第 2 階段整段（假的 AI、本機 git）', () => {
     // 整合分支有規格和每個人的資料夾；前端的提示說設計還沒同意時先不要做畫面
     const files = execFileSync('git', ['-C', ws.mainOf('o/r'), 'ls-tree', '-r', '--name-only', 'feat/office-1'], { encoding: 'utf8' })
     for (const p of ['docs/spec.md', 'db/', 'server/', 'web/', 'docs/design/']) expect(files).toContain(p)
+    expect(count().refSeen).toContain(true) // 設計師做稿時查得到設計資料庫
+    expect(files).not.toContain('design-ref/') // 參考資料不會進專案 repo
     expect(prompts.find(p => p.startsWith('fe:'))).toBeTruthy()
     // 設計第一次驗收退回 → 前端照意見改 → 第二次驗收通過（以前這裡會卡死）
     expect(count().reviews).toBe(3) // 第 1 個小功能 2 次、第 2 個 1 次、第 3 個沒有畫面不用驗收
