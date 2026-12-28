@@ -3,7 +3,7 @@
 import { computed, reactive, ref } from 'vue'
 import { api } from '../runtime/api'
 import { fmt } from '../domain/rules'
-import { doneCards, openCards, ROLE_NAME } from '../domain/flow'
+import { doneCards, openCards, openRound, ROLE_NAME, suggestionOf } from '../domain/flow'
 import type { FlowCard } from '../domain/types'
 import { useOfficeStore } from '../stores/office'
 import { useOffice } from '../composables/useOffice'
@@ -32,6 +32,13 @@ async function send(c: FlowCard, path: string, body: object) {
 }
 const reply = (c: FlowCard) => (draft[c.id] || '').trim() && send(c, '/flow/reply', { cardId: c.id, text: draft[c.id] })
 const approve = (c: FlowCard) => send(c, '/flow/approve', { cardId: c.id })
+// 同一輪兩題以上：第一張上面放「這 N 題全部照建議」（沒建議的題目留著自己回）
+function roundOf(c: FlowCard) {
+  const f = store.flows.find(x => x.id === c.flowId)
+  const list = f && c.kind === 'question' ? openRound(f, c.round) : []
+  return list.length >= 2 && list[0].id === c.id ? { n: list.length, sug: list.filter(x => suggestionOf(x.text)).length } : null
+}
+const acceptRound = (c: FlowCard) => send(c, '/flow/round', { cardId: c.id })
 const retry = (id: string) => api('/flow/retry', { id }).catch(e => { err.value = (e as Error).message })
 </script>
 
@@ -42,7 +49,12 @@ const retry = (id: string) => api('/flow/retry', { id }).catch(e => { err.value 
       「{{ f.project }}」：{{ f.busy || f.error }}
       <button v-if="f.error && !f.busy" class="btn link-plain" type="button" @click="retry(f.id)">再試一次</button>
     </p>
-    <article v-for="c in open" :key="c.id" class="fcard" :class="c.kind">
+    <template v-for="c in open" :key="c.id">
+    <div v-if="roundOf(c)" class="round-bar">
+      <span>{{ ROLE_NAME[c.from] }}這一輪問了 {{ roundOf(c)!.n }} 題<template v-if="roundOf(c)!.sug < roundOf(c)!.n">（{{ roundOf(c)!.n - roundOf(c)!.sug }} 題沒附建議，要自己回）</template></span>
+      <button v-if="roundOf(c)!.sug" class="btn primary" type="button" :disabled="!!sending" @click="acceptRound(c)">{{ roundOf(c)!.sug === roundOf(c)!.n ? '全部照建議' : `有建議的 ${roundOf(c)!.sug} 題照建議` }}</button>
+    </div>
+    <article class="fcard" :class="c.kind">
       <div class="who">❗ {{ who(c) }}・「{{ project(c) }}」・{{ fmt(c.at) }}</div>
       <p class="q">{{ c.text }}</p>
       <div v-if="c.kind === 'approval'" class="row">
@@ -54,6 +66,7 @@ const retry = (id: string) => api('/flow/retry', { id }).catch(e => { err.value 
         <div class="row"><button class="btn" :class="{ primary: c.kind !== 'approval' }" type="submit" :disabled="!!sending || !(draft[c.id] || '').trim()">{{ c.kind === 'approval' ? '回覆意見' : '回覆' }}</button></div>
       </form>
     </article>
+    </template>
     <button v-if="done.length" class="btn link-plain" type="button" @click="showDone = !showDone">{{ showDone ? '收起' : '看回過的' }}（{{ done.length }}）</button>
     <template v-if="showDone">
       <article v-for="c in done" :key="c.id" class="fcard done">
