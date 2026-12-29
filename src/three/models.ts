@@ -4,7 +4,7 @@ import { C, FH, ball, cyl, emi, mat, put, rbox, rnd } from './kit'
 
 export const PALETTE = [0xd9733b, 0x3f6fb5, 0x2f8a74, 0x8a5cc2] // 成員代表色
 
-export interface BunnyOpts { animal?: string; shade?: number; fur?: number; tie?: boolean; beret?: number; scarf?: number }
+export interface BunnyOpts { animal?: string; shade?: number; fur?: number; tie?: boolean; beret?: number; scarf?: number; prop?: 'proposal' | 'pencil' | 'headset' | 'gamepad' }
 export interface BunnyData { head: THREE.Mesh; arm: THREE.Group; /** 打字用的兩隻手（平常藏起來） */ paws?: THREE.Group; y0?: number; /** 尾巴（坐在椅子上時藏起來，免得穿過椅背） */ tail?: THREE.Object3D }
 export type Bunny = THREE.Group & { userData: BunnyData }
 
@@ -21,6 +21,35 @@ function cone(r: number, h: number, m: THREE.Material) {
   c.rotation.y = Math.PI / 4
   c.castShadow = true
   return c
+}
+
+/** 職務配件：身體前面拿著的東西，或戴在頭上的耳機 */
+function makeProp(g: THREE.Object3D, kind: NonNullable<BunnyOpts['prop']>) {
+  const dark = mat(0x2f3338, .5)
+  if (kind === 'headset') { // 頭帶從頭頂跨過（兔子耳朵後面），兩邊耳罩、一支麥克風
+    put(g, rbox(1.2, .09, .16, dark), 0, 2.52, -.16)
+    ;[-1, 1].forEach(s => { put(g, rbox(.09, .42, .16, dark), s * .57, 2.33, -.16); put(g, rbox(.14, .36, .36, mat(0xd9733b, .6)), s * .59, 2.08, -.04) })
+    put(g, rbox(.06, .06, .5, dark), -.6, 1.9, .3)
+    return
+  }
+  const h = new THREE.Group(); g.add(h)
+  if (kind === 'proposal') { // 企劃書：一疊紙，封面有標題線
+    h.position.set(.3, 1.32, .52); h.rotation.set(-.25, -.2, .08)
+    put(h, rbox(.5, .64, .06, mat(0x3f6fb5, .7)), 0, 0, 0); put(h, rbox(.42, .56, .02, mat(0xfbf7ec, .9)), 0, 0, .04)
+    ;[.16, .04, -.08].forEach((y, i) => put(h, rbox(i ? .3 : .22, .035, .01, mat(i ? 0xb9b2a6 : 0xd9733b), false), 0, y, .056))
+  } else if (kind === 'pencil') { // 大支色鉛筆，斜斜拿著
+    h.position.set(.42, 1.4, .5); h.rotation.z = -.45
+    put(h, cyl(.075, .075, .8, 6, mat(0xd9443a, .6)), 0, 0, 0)
+    const wood = put(h, new THREE.Mesh(new THREE.ConeGeometry(.075, .16, 6), mat(0xe8cfa0, .8)), 0, .48, 0); wood.castShadow = true
+    put(h, new THREE.Mesh(new THREE.ConeGeometry(.032, .07, 6), mat(0xd9443a, .6)), 0, .53, 0)
+    put(h, cyl(.078, .078, .09, 6, mat(0xf2efe8, .6)), 0, -.42, 0)
+  } else { // 遊戲手把：兩個握把、十字鍵、按鈕
+    h.position.set(0, 1.3, .58); h.rotation.x = -.35
+    put(h, rbox(.62, .28, .12, dark), 0, 0, 0)
+    ;[-1, 1].forEach(s => { const k = put(h, rbox(.18, .34, .13, dark), s * .27, -.12, 0); k.rotation.z = s * .25 })
+    put(h, rbox(.16, .05, .03, mat(0xf2efe8)), -.18, .03, .07); put(h, rbox(.05, .16, .03, mat(0xf2efe8)), -.18, .03, .07)
+    put(h, rbox(.07, .07, .03, mat(0xd9443a)), .14, 0, .07); put(h, rbox(.07, .07, .03, mat(0x4f9a63)), .24, .07, .07)
+  }
 }
 
 /** 一隻員工（名字沿用模板的 bunny，實際是各種動物）。kind 決定配件：code 綁頭帶、codex 戴眼鏡 */
@@ -70,6 +99,7 @@ export function makeBunny(kind: string, i: number, opt: BunnyOpts = {}): Bunny {
   if (opt.beret != null) { const b = put(g, cyl(.5, .52, .14, 14, mat(opt.beret, .8)), -.08, 2.52, 0); b.rotation.z = .16; put(g, rbox(.06, .1, .06, mat(opt.beret, .8)), -.05, 2.63, 0) }
   if (opt.scarf != null) put(g, rbox(.96, .16, .86, mat(opt.scarf, .8)), 0, 1.68, 0)
   if (opt.tie) { put(g, rbox(.16, .5, .04, mat(0x8f2b25)), 0, 1.38, .42); put(g, rbox(.3, .08, .04, mat(0xffffff)), 0, 1.66, .42) }
+  if (opt.prop) makeProp(g, opt.prop)
   const arm = new THREE.Group(); put(arm, rbox(.2, .8, .2, fur), 0, .4, 0)
   arm.position.set(.55, 1.55, 0); arm.visible = false; g.add(arm) // 等太久會舉手
   // 打字的兩隻手：從肩膀往前（+z，臉朝的方向）伸到桌上的鍵盤，平常藏起來

@@ -7,6 +7,8 @@ import type { Config } from './config.ts'
 import { sample } from './ai.ts'
 import { run } from './run.ts'
 import { asUser } from './usage.ts'
+import { floorOf, roleName } from '../src/domain/floors.ts'
+import { PROMPTS } from './floor-prompts.ts'
 import { hasTeam, inlineTokens, openRound, suggestionOf } from '../src/domain/flow.ts'
 import type { Beat, ChiefReport, Flow, FlowCard, FlowRole, FlowsDoc, Project } from '../src/domain/types.ts'
 import { createDev, firstN, qaPassed, type DevCtx } from './dev.ts'
@@ -154,7 +156,7 @@ export function createFlows(d: FlowDeps) {
     }, 0)
   }
   const askBig = d.ask || (<T,>(p: string) => askJSON<T>(d.config(), p, 16000))
-  const dev = createDev({ get, save, beat, cards, project, config: d.config, askJSON: askBig, dataDir: d.dataDir, ws: d.ws, coder: d.coder, verify: d.verify, openPR: d.openPR, onPush: d.onPush })
+  const dev = createDev({ get, save, beat, cards, project, config: d.config, askJSON: askBig, dataDir: d.dataDir, ws: d.ws, coder: d.coder, verify: d.verify, openPR: d.openPR, onPush: d.onPush, bg: (id, fn) => { void bg(id, '', fn) } })
   /** 第 2 階段的步驟在背景跑（不佔專案的步驟佇列，三個人要能同時寫）；出錯記在流程上 */
   function bg(id: string, label: string, fn: () => Promise<unknown>) {
     const f = get(id); if (f) save({ ...f, ...(label && { busy: label }), error: undefined, retrying: undefined })
@@ -163,7 +165,7 @@ export function createFlows(d: FlowDeps) {
   }
 
   /** 問 AI，花費記在這個人頭上 */
-  const ask = <T,>(f: Flow, who: string, what: string, prompt: string) => asUser({ flow: f.id, dept: f.dept, who, what }, () => askJSON<T>(d.config(), prompt))
+  const ask = <T,>(f: Flow, who: string, what: string, prompt: string) => asUser({ flow: f.id, dept: f.dept, who, what }, () => d.ask ? d.ask<T>(prompt) : askJSON<T>(d.config(), prompt))
 
   // ---------- 分類 ----------
   /** 新建的專案（還沒分科室、還沒上 GitHub）開一個流程，企鵝頭上冒 ❗ */
@@ -185,7 +187,7 @@ export function createFlows(d: FlowDeps) {
 `你是「專案開發局」1F 佈告欄旁的分類員。局長剛公布一個新專案，你要決定它歸哪個科室。
 
 現有科室：${depts.join('、')}
-（工作＝正職工作的系統和任務；副業＝自己接案或想賺錢的產品；家庭；學習；財務；知識；其他＝都不像的時候）
+（工作＝正職工作的系統和任務；遊戲＝做給人玩的遊戲；副業＝自己接案或想賺錢的產品；家庭；學習；財務；知識；其他＝都不像的時候）
 
 專案名稱：${p.name}
 專案說明：${p.desc}
@@ -238,9 +240,10 @@ ${f.sort.msgs.map(m => (m.who === 'ai' ? '你：' : '局長：') + m.text).join(
   // ---------- PM：問需求 ----------
   async function pmStep(f: Flow) {
     const p = project(f) || fail('找不到這個專案')
-    const rounds = new Set(f.cards.filter(c => c.from === 'pm' && !c.text.startsWith('SA 想知道')).map(c => c.round)).size
+    const P = PROMPTS[f.dept || '']
+    const rounds = new Set(f.cards.filter(c => c.from === 'pm' && c.kind === 'question' && !c.text.startsWith('SA 想知道')).map(c => c.round)).size
     const r = await ask<{ done?: boolean; questions?: unknown; requirements?: string }>(f, 'pm', '問需求',
-`你是「${f.dept}科」的 PM。局長要做一個新專案，你要把需求問清楚，之後交給 SA 規劃架構。
+`你是「${f.dept}科」的 PM${P ? `（${roleName(f.dept, 'pm')}）` : ''}。局長要做一個新專案，你要把需求問清楚，之後交給${P ? roleName(f.dept, 'sa') : ' SA '}規劃架構。
 
 專案名稱：${p.name}
 專案說明：${p.desc}
@@ -250,10 +253,10 @@ ${qaText(f.pm.qa)}
 
 規則：
 - 先檢查已經問到的答案清不清楚；不清楚的要追問。
-- 還缺重要資訊就再問（一次最多 3 題，簡短口語，台灣繁體中文）：使用者是誰、要解決什麼問題、核心功能、資料、平台、時程、限制。每題最後附上你建議的答案，寫成「（建議：…）」，讓局長回「好」或「全部照建議」就行。
+- 還缺重要資訊就再問（一次最多 3 題，簡短口語，台灣繁體中文）：${P?.pmAsk || '使用者是誰、要解決什麼問題、核心功能、資料、平台、時程、限制'}。每題最後附上你建議的答案，寫成「（建議：…）」，讓局長回「好」或「全部照建議」就行。
 ${PM_ASK_RULES}
 - 已經問了 ${rounds} 輪，最多 ${PM_MAX_ROUNDS} 輪；每一項都清楚了才寫需求。
-- 都清楚了就寫一份需求文件給 SA（markdown，條列：目標、使用者、功能清單、非功能需求、限制、未決事項）。
+- 都清楚了就寫${P?.pmDoc || '一份需求文件給 SA（markdown，條列：目標、使用者、功能清單、非功能需求、限制、未決事項）'}。
 
 還要問：{"done": false, "questions": ["問題1（建議：…）", "問題2（建議：…）"]}
 問清楚了：{"done": true, "requirements": "需求文件 markdown"}`)
@@ -263,18 +266,30 @@ ${PM_ASK_RULES}
       cards(g, 'pm', qs); beat(g, { actor: 'pm', kind: 'lounge' })
       save({ ...g, stage: 'pm-ask' }); return
     }
-    save({ ...g, pm: { ...g.pm, requirements: String(r.requirements || '').trim() || '（PM 沒有寫出需求文件）' }, stage: 'sa-plan' })
-    const h = get(f.id)!; beat(h, { actor: 'pm', kind: 'visit', target: 'sa' }); save(h) // 走去交接給 SA
-    await saStep(get(f.id)!)
+    const requirements = String(r.requirements || '').trim() || '（PM 沒有寫出需求文件）'
+    if (floorOf(f.dept).gates.brief) { // 這一科的說明要局長先同意，才交給下一位
+      beat(g, { actor: 'pm', kind: 'lounge' })
+      cards(g, 'pm', [`「${f.project}」的玩法說明寫好了：\n\n${requirements}\n\n這樣可以嗎？`], 'approval', { action: 'brief' })
+      save({ ...g, pm: { ...g.pm, requirements }, stage: 'brief' }); return
+    }
+    save({ ...g, pm: { ...g.pm, requirements } })
+    await handOver(f.id)
+  }
+  /** PM 走去交接給 SA，SA 開始規劃 */
+  async function handOver(id: string) {
+    save({ ...get(id)!, stage: 'sa-plan' })
+    const h = get(id)!; beat(h, { actor: 'pm', kind: 'visit', target: 'sa' }); save(h)
+    await saStep(get(id)!)
   }
 
   // ---------- SA：規劃架構 ----------
   async function saStep(f: Flow) {
     const p = project(f) || fail('找不到這個專案')
+    const P = PROMPTS[f.dept || '']
     const asked = new Set(f.cards.filter(c => c.text.startsWith('SA 想知道')).map(c => c.round)).size
     const prev = f.sa.plan ? `\n上一版架構（局長有意見要修改）：\n技術棧：${f.sa.plan.stack}\n摘要：${f.sa.plan.summary}\n架構圖：\n${f.sa.plan.arch}\n流程圖：\n${f.sa.plan.flow}\n` : ''
     const r = await ask<{ questions?: unknown; stack?: string; summary?: string; arch?: string; flow?: string }>(f, 'sa', '規劃架構',
-`你是「${f.dept}科」的 SA（系統分析師），要依照 PM 的需求文件規劃專案架構、選技術棧。之後會分給前端、後端、資料庫三個工程師實作。
+`你是「${f.dept}科」的 ${P?.saRole || 'SA（系統分析師），要依照 PM 的需求文件規劃專案架構、選技術棧。之後會分給前端、後端、資料庫三個工程師實作'}。
 
 專案名稱：${p.name}
 PM 的需求文件：
@@ -289,7 +304,7 @@ ${prev}
 規則：
 - 有不清楚、會影響架構的地方，就列出要問局長的問題（最多 3 題，簡短，台灣繁體中文），PM 會幫你去問。已經問了 ${asked} 輪，最多 ${MAX_ROUNDS} 輪。
 - 清楚了就交出架構：
-  - stack：技術棧（前端、後端、資料庫、部署，各一行）
+${P?.saPlan || '  - stack：技術棧（前端、後端、資料庫、部署，各一行）'}
   - summary：給局長看的架構說明（markdown 條列，300 字內）
   - arch：系統架構圖，Mermaid 的 flowchart 語法（第一行 flowchart LR 或 TD），節點文字用雙引號包起來
   - flow：主要使用流程圖，Mermaid 的 sequenceDiagram 或 flowchart 語法
@@ -308,6 +323,10 @@ ${prev}
     }
     if (!r.arch || !r.stack) fail('SA 沒有交出架構')
     const plan = { stack: String(r.stack), summary: String(r.summary || ''), arch: String(r.arch), flow: String(r.flow || '') }
+    if (!floorOf(f.dept).gates.plan) { // 這一科的技術規劃不用問局長，會議室照樣看得到
+      save({ ...g, stage: 'approved', sa: { ...g.sa, plan, rev: g.sa.rev + 1 } })
+      await dev.start(f.id); return
+    }
     beat(g, { actor: 'sa', kind: 'lounge' })
     cards(g, 'sa', [`「${f.project}」的架構${g.sa.rev ? '改好了' : '好了'}，技術棧：${plan.stack.replace(/\n+/g, '；')}。請到 2F 會議室看架構圖和流程圖，沒問題按「同意」，要改就回覆意見。`], 'approval')
     save({ ...g, stage: 'review', sa: { ...g.sa, plan, rev: g.sa.rev + 1 } })
@@ -428,6 +447,12 @@ ${PM_ASK_RULES}
     if (c.action === 'design') { save(f); return bg(f.id, '', () => dev.design(f.id, c.taskId!, c.answer!)) } // 設計照意見改
     if (c.action === 'continue') { save(f); return bg(f.id, '', () => dev.resume(f.id, c.taskId!, c.answer!)) } // 帶著提示再試
     if (c.action === 'push') { save(f); return } // 不同意 push：先停在這裡，按「再試一次」會重新請示
+    if (c.action === 'brief') { // 對說明有意見：PM 照著改，再給局長看一次
+      f.pm.qa.push({ q: `局長看了你寫的說明，要改（照著改，沒提到的保留）。上一版：\n${f.pm.requirements || ''}`, a: c.answer })
+      save({ ...f, stage: 'pm-ask' })
+      return queue(f.id, `${roleName(f.dept, 'pm')}在照你的意見修改…`, pmStep)
+    }
+    if (c.action === 'play') { save(f); return bg(f.id, '', () => dev.playResult(f.id, false, c.answer!)) }
     if (c.action === 'qa') { save(f); return bg(f.id, '', () => dev.qaResult(f.id, c.taskId!, qaPassed(c.answer!), c.answer!)) } // 瀏覽器測試的結果
     if (c.kind === 'approval') { // 對架構有意見：SA 照意見改
       f.sa.feedback.push(c.answer)
@@ -461,6 +486,8 @@ ${PM_ASK_RULES}
     if (c.action === 'design') { save(f); return bg(f.id, '', () => dev.approveDesign(f.id, c.taskId!)) }
     if (c.action === 'continue') { save(f); return bg(f.id, '', () => dev.resume(f.id, c.taskId!)) }
     if (c.action === 'push') { save(f); return bg(f.id, '正在 push 並開 PR…', () => dev.push(f.id)) }
+    if (c.action === 'brief') { save({ ...f, stage: 'sa-plan' }); return queue(f.id, `${roleName(f.dept, 'sa')}在規劃…`, g => handOver(g.id)) }
+    if (c.action === 'play') { save(f); return bg(f.id, '', () => dev.playResult(f.id, true)) }
     if (c.action === 'qa') { save(f); return bg(f.id, '', () => dev.qaResult(f.id, c.taskId!, true)) } // 瀏覽器測試通過
     save({ ...f, stage: 'approved' })
     if (hasTeam(f.dept)) return bg(f.id, '', () => dev.start(f.id)) // 架構同意了：第 2 階段開工
@@ -471,6 +498,15 @@ ${PM_ASK_RULES}
     const f = all().find(x => x.stage === 'pr' && !!x.dev?.pr && x.dev.pr === r.url)
     if (!f || !r.verdict || f.dev!.review?.sha === r.sha) return
     if (dev.receiveReview(f.id, r)) return bg(f.id, REVIEW_LABEL, () => dev.fixReview(f.id))
+  }
+
+  /**
+   * 科長看完沒問題，這個 PR 要不要直接合併、不問局長：樓層範本說不用問，而且局長玩過、說可以的就是 PR 這一版
+   *（科長退件後修過、或有人另外推東西上去，版本就不一樣，照舊問局長）
+   */
+  async function autoMerge(r: ChiefReport): Promise<boolean> {
+    const f = all().find(x => x.stage === 'pr' && !!x.dev?.pr && x.dev.pr === r.url)
+    return !!f && !floorOf(f.dept).gates.merge && !!f.dev!.played && f.dev!.played === r.sha
   }
 
   /** 出錯時重跑目前這一步 */
@@ -501,9 +537,9 @@ ${PM_ASK_RULES}
     const dir = join(d.ws.dirOf(full, 'design'), 'docs', 'design')
     const read = (n: string, max: number) => { const p = join(dir, n); return existsSync(p) ? readFileSync(p, 'utf8').slice(0, max) : '' }
     // 畫面稿用 <link href="tokens.css"> 載規範：會議室和 Telegram 只拿到一個檔，所以把 tokens.css 直接嵌進去；DESIGN.md 接在 README 後面一起看
-    const sys = read('DESIGN.md', 20000)
+    const sys = [read('DESIGN.md', 20000), read('MOTION.md', 20000)].filter(Boolean).join('\n\n---\n\n')
     return { readme: read('README.md', 20000) + (sys ? `\n\n---\n\n${sys}` : ''), html: inlineTokens(read('index.html', 400000), read('tokens.css', 100000)) }
   }
 
-  return { recover, change, prIssues, startNew, sortAnswer, seen, confirm, reply, answerRound, approve, retry, designFiles }
+  return { recover, change, prIssues, autoMerge, startNew, sortAnswer, seen, confirm, reply, answerRound, approve, retry, designFiles }
 }

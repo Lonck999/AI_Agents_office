@@ -2,8 +2,8 @@
 // 任務牆（點電視上方的招牌）：這個科所有案子的現況，和每個角色手上的任務
 import { computed } from 'vue'
 import ChangeBox from '../ChangeBox.vue'
-import { DEV_STATUS, ROLE_NAME, stageText } from '../../domain/flow'
-import type { Flow } from '../../domain/types'
+import { DEV_STATUS, roleName, stageText } from '../../domain/flow'
+import type { Flow, FlowRole } from '../../domain/types'
 import { useText } from '../../domain/usage'
 import { useOfficeStore } from '../../stores/office'
 import { useOffice } from '../../composables/useOffice'
@@ -22,7 +22,7 @@ const progress = (dev: NonNullable<Flow['dev']>) => {
   const list = dev.slices || dev.tasks
   return `${list.filter(x => x.status === 'done').length}/${list.length} ${dev.slices ? '個小功能' : ''}完成`
 }
-const roleName = (who: string) => (ROLE_NAME as Record<string, string>)[who] || '其他'
+const whoName = (who: string) => roleName(props.dept, who as FlowRole) || '其他'
 /** 花最多的角色排前面 */
 const spent = (id: string) => {
   const u = store.usage.flows[id]
@@ -52,15 +52,15 @@ const spent = (id: string) => {
       <ul class="role-tasks">
         <li v-for="t in g.tasks" :key="t.id">
           <span class="st" :class="t.status">{{ DEV_STATUS[t.status] }}</span>
-          <button class="btn link-plain" type="button" @click="office.openRole(dept, t.role)">{{ ROLE_NAME[t.role] }}</button>
-          {{ t.title }}<small v-if="t.status === 'waiting' && t.waitFor">・等{{ ROLE_NAME[t.waitFor] }}</small>
+          <button class="btn link-plain" type="button" @click="office.openRole(dept, t.role)">{{ roleName(dept, t.role) }}</button>
+          {{ t.title }}<small v-if="t.status === 'waiting' && t.waitFor">・等{{ roleName(dept, t.waitFor) }}</small>
         </li>
       </ul>
     </template>
     <p v-if="!f.dev?.tasks.length" class="hint">還沒分工：架構同意後，SA 會切成小功能，你同意切法後再分給大家。</p>
     <details v-if="spent(f.id)" class="accept">
       <summary>AI 用量：{{ useText(spent(f.id)!.all) }}</summary>
-      <ul><li v-for="[who, s] in spent(f.id)!.by" :key="who">{{ roleName(who) }}：{{ useText(s) }}</li></ul>
+      <ul><li v-for="[who, s] in spent(f.id)!.by" :key="who">{{ whoName(who) }}：{{ useText(s) }}</li></ul>
       <p class="hint">金額是照 API 定價換算的參考值，訂閱方案不會另外扣。<template v-if="spent(f.id)!.all.unknown">有 {{ spent(f.id)!.all.unknown }} 次沒拿到完整用量，實際會再多一點。</template></p>
     </details>
     <ChangeBox v-if="f.stage === 'pr' && !f.busy" :id="f.id" />

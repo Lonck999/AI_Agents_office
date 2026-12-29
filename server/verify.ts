@@ -4,7 +4,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { denyRead } from './coder.ts'
+import { denyRead, godotScript } from './coder.ts'
 import { runGroup } from './run.ts'
 
 export interface VerifyResult {
@@ -22,6 +22,7 @@ const NO_SECRETS = { GH_TOKEN: '', GITHUB_TOKEN: '', ANTHROPIC_API_KEY: '', OPEN
 
 /** 有沒有真的測試可以跑；沒有就回原因 */
 export function noTests(dir: string, sub: string): string | null {
+  if (existsSync(join(dir, sub, 'project.godot'))) return existsSync(join(dir, sub, 'tests/run.gd')) ? null : `${sub}/ 沒有測試（缺 tests/run.gd）`
   const p = join(dir, sub, 'package.json')
   if (!existsSync(p)) return `${sub}/ 沒有 package.json，沒辦法跑測試`
   let test: unknown
@@ -53,6 +54,11 @@ export function createVerify(dataDir: string): Verify {
     try {
       const probe = await srt('true', 1)
       if (!probe.ok) return { ok: false, broken: true, out: '測試沙盒開不起來：' + (probe.err || probe.out).trim().slice(-300) }
+      if (existsSync(join(dir, sub, 'project.godot'))) {
+        const r = await srt(`sh ${godotScript(conf)} .`), out = `$ godot-test\n${(r.out + '\n' + r.err).trim()}`.slice(-1500)
+        if (r.code === 3) return { ok: false, broken: true, out: '這台電腦找不到 Godot，沒辦法跑測試' }
+        return { ok: r.ok, out: r.killed ? `測試跑超過 ${MINUTES} 分鐘\n${out}` : out }
+      }
       const install = existsSync(join(dir, sub, 'package-lock.json')) ? 'npm ci' : 'npm install --no-package-lock'
       for (const cmd of [install, 'npm run build --if-present', 'npm test']) {
         const r = await srt(cmd)

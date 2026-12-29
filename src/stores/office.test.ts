@@ -156,7 +156,7 @@ describe('新增樓層', () => {
     const { S } = await setup()
     expect(await S.addDept('  健康 ')).toBe('')
     await flush()
-    expect(S.deptList).toEqual(['工作', '副業', '家庭', '學習', '財務', '知識', '健康', '其他'])
+    expect(S.deptList).toEqual(['工作', '遊戲', '副業', '家庭', '學習', '財務', '知識', '健康', '其他'])
     expect(mockDb()['data/users/u_local_dev'].floors.depts).toEqual(['健康'])
     expect(JSON.stringify(mockDb().desk)).not.toContain('健康')
   })

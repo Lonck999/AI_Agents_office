@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // 開發角色（設計、資料庫、後端、前端）：現在手上的任務、最近改的檔案、測試結果
 import { computed } from 'vue'
-import { currentTask, DEV_STATUS, ROLE_NAME } from '../../domain/flow'
+import { currentTask, DEV_STATUS, roleName } from '../../domain/flow'
 import type { FlowRole } from '../../domain/types'
 import { useOfficeStore } from '../../stores/office'
 
@@ -10,11 +10,11 @@ const store = useOfficeStore()
 const role = computed(() => props.role as FlowRole)
 const cur = computed(() => currentTask(store.flows, props.dept, role.value))
 const mine = computed(() => store.flows.filter(f => f.dept === props.dept && f.dev).flatMap(f => f.dev!.tasks.filter(t => t.role === role.value).map(t => ({ ...t, project: f.project }))))
-const waitName = computed(() => (cur.value?.task.waitFor ? ROLE_NAME[cur.value.task.waitFor] : ''))
+const waitName = computed(() => (cur.value?.task.waitFor ? roleName(props.dept, cur.value.task.waitFor) : ''))
 </script>
 
 <template>
-  <h3 id="sheetTitle">{{ dept }}科 {{ ROLE_NAME[role] }}</h3>
+  <h3 id="sheetTitle">{{ dept }}科 {{ roleName(dept, role) }}</h3>
   <p v-if="!mine.length" class="hint">現在沒有任務。架構同意後，SA 會切成小功能分給大家。</p>
   <template v-else>
     <section v-if="cur" class="role-now">

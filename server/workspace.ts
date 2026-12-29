@@ -37,7 +37,8 @@ export function createWorkspace(dataDir: string) {
       // 每個 worktree 都會裝套件：專案就算忘了寫 .gitignore 也不要 commit 進去
       const ex = join(main, '.git', 'info', 'exclude')
       mkdirSync(join(main, '.git', 'info'), { recursive: true })
-      if (!existsSync(ex) || !/^node_modules\/$/m.test(readFileSync(ex, 'utf8'))) appendFileSync(ex, '\nnode_modules/\n')
+      const had = existsSync(ex) ? readFileSync(ex, 'utf8').split('\n') : []
+      for (const x of ['node_modules/', '.godot/']) if (!had.includes(x)) appendFileSync(ex, `\n${x}\n`)
       await must(main, ['fetch', 'origin'])
       const has = (await git(main, ['rev-parse', '--verify', '--quiet', integration])).ok
       if (!has) await must(main, ['branch', integration, 'origin/main'])
@@ -60,6 +61,7 @@ export function createWorkspace(dataDir: string) {
       return dir
     },
     async head(dir: string) { return must(dir, ['rev-parse', '--short', 'HEAD']) },
+    async fullHead(dir: string) { return must(dir, ['rev-parse', 'HEAD']) },
     /** 開始新的一批（修 bug、加功能）：所有 worktree 換到新的整合分支，上一批沒 commit 的殘留丟掉 */
     async reset(full: string, integration: string) {
       for (const role of ['spec', 'design', 'db', 'be', 'fe', 'qa'] as const) {

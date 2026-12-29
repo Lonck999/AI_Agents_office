@@ -3,7 +3,7 @@
 import { computed, reactive, ref } from 'vue'
 import { api } from '../runtime/api'
 import { fmt } from '../domain/rules'
-import { doneCards, openCards, openRound, ROLE_NAME, suggestionOf } from '../domain/flow'
+import { doneCards, openCards, openRound, roleName, suggestionOf } from '../domain/flow'
 import type { FlowCard } from '../domain/types'
 import { useOfficeStore } from '../stores/office'
 import { useOffice } from '../composables/useOffice'
@@ -20,9 +20,9 @@ const sending = ref('')
 const err = ref('')
 
 // 同意鈕和回覆提示：依卡片要局長決定的事
-const OK_TEXT = { plan: '同意', slices: '照這樣切，開工', review: '再修一輪', design: '同意設計', continue: '讓他繼續', push: '同意 push 並開 PR', qa: '測試通過' }
-const HINT = { plan: '要改的地方（寫了就是不同意，SA 會照著改）', review: '給大家的提示（寫了會帶著提示再修一輪）', slices: '太粗、太細、順序不對？（寫了就是不同意，SA 會重切）', design: '要改的地方（寫了就是不同意，設計會照著改）', continue: '給他的提示（寫了會帶著提示再試一次）', push: '不同意的原因（寫了就先不 push）', qa: '沒過的地方：第幾步、做了什麼、看到什麼' }
-const who = (c: FlowCard) => `${c.dept}科 ${ROLE_NAME[c.from]}`
+const OK_TEXT = { plan: '同意', slices: '照這樣切，開工', review: '再修一輪', design: '同意設計', continue: '讓他繼續', push: '同意 push 並開 PR', qa: '測試通過', brief: '同意，開始做', play: '可以，開 PR' }
+const HINT = { plan: '要改的地方（寫了就是不同意，SA 會照著改）', review: '給大家的提示（寫了會帶著提示再修一輪）', slices: '太粗、太細、順序不對？（寫了就是不同意，SA 會重切）', design: '要改的地方（寫了就是不同意，設計會照著改）', continue: '給他的提示（寫了會帶著提示再試一次）', push: '不同意的原因（寫了就先不 push）', qa: '沒過的地方：第幾步、做了什麼、看到什麼', brief: '要改的地方（寫了就是不同意，會照著改再給你看）', play: '哪裡要改：太快、太難、看不清楚…（寫了會改完再請你玩一次）' }
+const who = (c: FlowCard) => `${c.dept}科 ${roleName(c.dept, c.from)}`
 const project = (c: FlowCard) => store.flows.find(f => f.id === c.flowId)?.project || ''
 
 async function send(c: FlowCard, path: string, body: object) {
@@ -51,7 +51,7 @@ const retry = (id: string) => api('/flow/retry', { id }).catch(e => { err.value 
     </p>
     <template v-for="c in open" :key="c.id">
     <div v-if="roundOf(c)" class="round-bar">
-      <span>{{ ROLE_NAME[c.from] }}這一輪問了 {{ roundOf(c)!.n }} 題<template v-if="roundOf(c)!.sug < roundOf(c)!.n">（{{ roundOf(c)!.n - roundOf(c)!.sug }} 題沒附建議，要自己回）</template></span>
+      <span>{{ roleName(c.dept, c.from) }}這一輪問了 {{ roundOf(c)!.n }} 題<template v-if="roundOf(c)!.sug < roundOf(c)!.n">（{{ roundOf(c)!.n - roundOf(c)!.sug }} 題沒附建議，要自己回）</template></span>
       <button v-if="roundOf(c)!.sug" class="btn primary" type="button" :disabled="!!sending" @click="acceptRound(c)">{{ roundOf(c)!.sug === roundOf(c)!.n ? '全部照建議' : `有建議的 ${roundOf(c)!.sug} 題照建議` }}</button>
     </div>
     <article class="fcard" :class="c.kind">

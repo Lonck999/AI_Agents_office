@@ -71,6 +71,8 @@ export interface ChiefReport {
   /** PR 說明裡寫的「步驟：專案 - 步驟」 */
   step?: { project: string; title: string }
   reviewPosted?: boolean
+  /** 不用問局長、科長自己合併（樓層範本 gates.merge＝false，而且局長玩過這一版） */
+  auto?: boolean
   reviewedAt?: string
   mergedAt?: string
   note?: string // 合併後的補充（分支改名、步驟完成），或錯誤訊息
@@ -85,6 +87,7 @@ export type FlowStage =
   | 'repo' // 分類完，等局長確認科室和 repo 名稱
   | 'creating' // 建 repo、GitHub 卡片中
   | 'pm-ask' // PM 在交流區問需求，等局長回
+  | 'brief' // PM 的說明寫好了，等局長同意（遊戲科）
   | 'sa-plan' // SA 規劃中
   | 'sa-ask' // SA 有疑問，PM 在交流區問局長
   | 'review' // 架構好了，等局長同意
@@ -155,8 +158,8 @@ export interface FlowCard {
   at: string; answeredAt?: string
   /** 哪一輪問的（同一輪全部回完才往下走） */
   round: string
-  /** 按「同意」要做的事：沒寫＝同意架構；slices＝同意切法；review＝科長退太多次，再修一輪；design＝同意設計；continue＝讓卡住／超過上限的任務繼續；push＝push 並開 PR；qa＝瀏覽器測試（同意＝通過，回覆＝沒過的報告） */
-  action?: 'review' | 'slices' | 'design' | 'continue' | 'push' | 'qa'
+  /** 按「同意」要做的事：沒寫＝同意架構；slices＝同意切法；review＝科長退太多次，再修一輪；design＝同意設計；continue＝讓卡住／超過上限的任務繼續；push＝push 並開 PR；qa＝瀏覽器測試（同意＝通過，回覆＝沒過的報告）；brief＝同意 PM 的說明；play＝局長自己玩過（同意＝可以，回覆＝要改的） */
+  action?: 'review' | 'slices' | 'design' | 'continue' | 'push' | 'qa' | 'brief' | 'play'
   taskId?: string
   /** 副局長可以代為同意的卡片：同一個值的卡片副局長最多代同意幾次，看 server/flow.ts 的 DEPUTY */
   auto?: string
@@ -188,7 +191,7 @@ export interface Flow {
   pm: { qa: { q: string; a: string }[]; requirements?: string }
   sa: { qa: { q: string; a: string }[]; feedback: string[]; rev: number; plan?: { stack: string; summary: string; arch: string; flow: string } }
   /** 第 2 階段：整合分支和任務 */
-  dev?: { branch: string; tasks: DevTask[]; /** 小功能（照先後順序）和現在做到哪一個；舊資料沒有，整個專案當成一個 */ slices?: DevSlice[]; slice?: string; /** 重切時要給 SA 看的上一版和意見 */ sliceAsk?: string; /** 科長退件：看的是哪一版、第幾輪；pending＝還沒分下去修 */ review?: { sha: string; round: number; summary: string; issues: ChiefIssue[]; pending?: boolean }; spec?: boolean; design?: 'todo' | 'review' | 'approved'; /** 局長說先做前幾個：沒做的小功能標題，之後用加功能接著做 */ later?: string[]; /** 規格審查時補的假設（開工前另外審規格，請局長在 PR 確認） */ specNotes?: string[]; /** 設計稿裡等局長選的版本（每題一行）；局長直接同意＝照設計師推薦 */ designChoices?: string[]; /** SA 指派給設計師、測試員的 skill（他們的工作不是 SA 切的任務） */ skills?: Partial<Record<DevRole, string[]>>; pr?: string }
+  dev?: { branch: string; tasks: DevTask[]; /** 小功能（照先後順序）和現在做到哪一個；舊資料沒有，整個專案當成一個 */ slices?: DevSlice[]; slice?: string; /** 重切時要給 SA 看的上一版和意見 */ sliceAsk?: string; /** 科長退件：看的是哪一版、第幾輪；pending＝還沒分下去修 */ review?: { sha: string; round: number; summary: string; issues: ChiefIssue[]; pending?: boolean }; spec?: boolean; design?: 'todo' | 'review' | 'approved'; /** 局長說先做前幾個：沒做的小功能標題，之後用加功能接著做 */ later?: string[]; /** 規格審查時補的假設（開工前另外審規格，請局長在 PR 確認） */ specNotes?: string[]; /** 局長試玩說可以的那一版（整合分支的 commit） */ played?: string; /** 設計稿裡等局長選的版本（每題一行）；局長直接同意＝照設計師推薦 */ designChoices?: string[]; /** SA 指派給設計師、測試員的 skill（他們的工作不是 SA 切的任務） */ skills?: Partial<Record<DevRole, string[]>>; pr?: string }
   change?: Change
   /** 之前做完的每一批（第一版、每次修改）和它的 PR */
   past?: { title: string; pr: string; done: string[] }[]

@@ -202,6 +202,7 @@ const chief = createChief({
   syncGithub,
   login: async () => (myLogin ||= (await github.status()).login),
   onIssues: r => { void flows.prIssues(r) }, // 自己開的 PR 被退：交回開發流程修
+  autoMerge: r => flows.autoMerge(r),
   verify: createVerify(DATA), // 沒設 CI 的 repo：科長自己在沙盒跑測試才請求合併（#16）
 })
 

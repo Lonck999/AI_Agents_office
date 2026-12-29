@@ -167,6 +167,8 @@ export interface ChiefDeps {
   login(): Promise<string | null>
   /** PR 有問題：是開發流程自己開的 PR 就交回去修（同一版可能通知好幾次） */
   onIssues?(r: ChiefReport): void
+  /** 沒問題的 PR 要不要直接合併、不問局長（遊戲科：局長玩過的就是這一版） */
+  autoMerge?(r: ChiefReport): Promise<boolean>
   /** 沒設 CI 時科長自己跑測試用（沙盒）；沒給就照舊不跑 */
   verify?: Verify
 }
@@ -233,6 +235,15 @@ export function createChief(d: ChiefDeps) {
     await gh(['api', '-X', 'POST', api, '--input', '-'], JSON.stringify({ commit_id: pr.headRefOid, body: all, event }))
   }
 
+  /** 可以不問局長就合併的：先標 auto（手機不會先跳請求），合併失敗才照舊請局長決定 */
+  async function markAuto(r: ChiefReport): Promise<ChiefReport> {
+    return r.state === 'request' && r.auto !== false && await d.autoMerge?.(r).catch(() => false) ? { ...r, auto: true } : { ...r, auto: r.auto === false ? false : undefined }
+  }
+  async function mergeAuto(r: ChiefReport) {
+    if (!r.auto || r.state !== 'request') return
+    try { await approve(r.id, r.sha) } catch { const x = reports().list.find(y => y.id === r.id); if (x?.state === 'request') upsert({ ...x, auto: false }) }
+  }
+
   // ---------- 一輪檢查 ----------
   let running: Promise<{ reviewed: number }> | null = null
   function check() {
@@ -278,8 +289,9 @@ export function createChief(d: ChiefDeps) {
             if (old && old.sha === pr.headRefOid && old.verdict && old.state !== 'error') {
               const tested = await tests(old.verdict.ok, old.tested)
               const g = gateOf(old, { ...gateInput, local: local(tested) })
-              const same: ChiefReport = { ...old, ...base, verdict: old.verdict, reviewPosted: old.reviewPosted, reviewedAt: old.reviewedAt, tested, state: g.state, reasons: g.reasons }
+              const same = await markAuto({ ...old, ...base, verdict: old.verdict, reviewPosted: old.reviewPosted, reviewedAt: old.reviewedAt, tested, state: g.state, reasons: g.reasons })
               upsert(same)
+              await mergeAuto(same)
               if (g.state === 'issues') d.onIssues?.(same)
               continue
             }
@@ -296,8 +308,9 @@ export function createChief(d: ChiefDeps) {
               }
               const tested = await tests(v.ok)
               const g = gateOf({ verdict }, { ...gateInput, local: local(tested) })
-              const fresh: ChiefReport = { ...base, verdict, reviewPosted, reviewedAt: now(), tested, state: g.state, reasons: g.reasons, note }
+              const fresh = await markAuto({ ...base, verdict, reviewPosted, reviewedAt: now(), tested, state: g.state, reasons: g.reasons, note })
               upsert(fresh)
+              await mergeAuto(fresh)
               if (v.issues.length) tally(fresh, v.issues)
               if (g.state === 'issues') d.onIssues?.(fresh)
             } catch (e) {
