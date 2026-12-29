@@ -65,6 +65,19 @@ describe('skipGenerated', () => {
     expect(r.skipped).toEqual(['server/package-lock.json', 'web/dist/app.js'])
     expect(r.diff).toContain('App.vue'); expect(r.diff).toContain('README.md'); expect(r.diff).not.toContain('package-lock')
   })
+  it('美術圖和設計預覽頁不送審，同資料夾的圖合成一項；其他 html、設計工具照審', async () => {
+    const { skipGenerated } = await import('./chief')
+    const f = (p: string, t = '+x') => `diff --git a/${p} b/${p}\n${t}\n`
+    const r = skipGenerated(f('game/public/assets/a.svg') + f('game/public/assets/b.svg') + f('docs/design/index.html') + f('docs/design/motion.json') + f('docs/design/tools/art.mjs') + f('game/index.html'))
+    expect(r.skipped).toEqual(['docs/design/index.html', 'docs/design/motion.json', 'game/public/assets/*.svg（2 張圖）'])
+    expect(r.diff).toBe(f('docs/design/tools/art.mjs') + f('game/index.html'))
+  })
+  it('夾帶程式的 SVG 照樣送審', async () => {
+    const { skipGenerated } = await import('./chief')
+    const f = (t: string) => `diff --git a/a.svg b/a.svg\n+<svg ${t}</svg>\n`
+    for (const t of ['><script>x()</script>', 'onload="x()">', '><a href="javascript:x()"/>', '><foreignObject/>']) expect(skipGenerated(f(t))).toEqual({ diff: f(t), skipped: [] })
+    expect(skipGenerated(f('stroke-width="2">')).diff).toBe('')
+  })
 })
 
 describe('diff 以外的上下文', () => {

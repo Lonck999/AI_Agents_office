@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
+import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { mergeVerdicts, reviewPrompt, securityPrompt, testDirs } from './chief.ts'
+import { diffTooLarge, localDiff, mergeVerdicts, reviewPrompt, securityPrompt, testDirs } from './chief.ts'
 
 describe('科長審 PR 的提示', () => {
   const pr = { number: 1, title: 't', headRefName: 'a', baseRefName: 'main', author: null, body: '做月報' }
@@ -29,6 +30,25 @@ describe('科長審 PR 的提示', () => {
   it('規則檔太長會截斷', () => {
     const p = reviewPrompt('工作', 'o/r', pr, 'DIFF', false, '', [], { rules: [{ path: 'CLAUDE.md', text: 'r'.repeat(30_000) }] })
     expect(p).toContain('太長，只附前面'); expect(p.length).toBeLessThan(23_000)
+  })
+})
+
+describe('PR 太大，GitHub 不給 diff', () => {
+  it('認得 GitHub 的錯誤，別的錯誤不算', () => {
+    expect(diffTooLarge('could not find pull request diff: HTTP 406: Sorry, the diff exceeded the maximum number of files (300).\nPullRequest.diff too_large')).toBe(true)
+    expect(diffTooLarge('HTTP 401: Bad credentials')).toBe(false)
+  })
+  it('自己從分岔點算：只有 PR 改的，main 後來的改動不算', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'ld-')), up = join(root, 'up'), dir = join(root, 'clone')
+    const git = (cwd: string, ...a: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd, stdio: 'pipe' })
+    mkdirSync(up); git(up, 'init', '-q', '-b', 'main')
+    const commit = (f: string) => { writeFileSync(join(up, f), f + '\n'); git(up, 'add', '.'); git(up, 'commit', '-q', '-m', f) }
+    commit('base.txt'); git(up, 'checkout', '-q', '-b', 'feat'); commit('feat.txt')
+    git(up, 'update-ref', 'refs/pull/7/head', 'HEAD'); git(up, 'checkout', '-q', 'main'); commit('later.txt')
+    git(root, 'clone', '-q', up, dir)
+    const d = await localDiff(dir, 7, 'main')
+    expect(d).toContain('diff --git a/feat.txt b/feat.txt'); expect(d).toContain('+feat.txt')
+    expect(d).not.toContain('later.txt'); expect(d).not.toContain('base.txt')
   })
 })
 

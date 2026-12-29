@@ -232,7 +232,8 @@ const flows = createFlows({
   depts,
   config: () => config.get(),
   syncGithub,
-  onPush: () => { void chief.check() }, // push 完馬上請科長看，不用等下一個整點
+  // push 完馬上請科長看，不用等下一個整點；剛開的 PR 有時還不在 GitHub 清單裡，30 秒後再看一次（看過的同一版不會重審）
+  onPush: () => { void chief.check(); setTimeout(() => { void chief.check() }, 30e3).unref() },
 })
 
 // ---------- 手機：Telegram（設了 OFFICE_TELEGRAM_ENV、OFFICE_TELEGRAM_USER 才有） ----------
