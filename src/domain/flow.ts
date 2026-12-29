@@ -1,7 +1,7 @@
 // 工作流程的共用規則（純函式）：角色名稱、要局長處理的卡片、動畫的時間軸
 import type { Beat, ChiefReport, DevStatus, DevTask, Flow, FlowCard, FlowRole } from './types'
 
-export { hasTeam, roleName, teamSize } from './floors'
+export { hasTeam, roleName, teamSize } from './floors.ts'
 
 /** 這個科室團隊手上還沒結案的專案（佈告欄關掉的不算） */
 export const activeProjects = (flows: Flow[], projects: { id: string; status: string }[], dept: string) =>
