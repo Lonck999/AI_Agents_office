@@ -153,3 +153,10 @@ describe('Godot 測試', () => {
     expect(spawnSync('sh', [file, '/x'], { encoding: 'utf8', env: { HOME: '/nope', PATH: '/bin', OFFICE_GODOT: '' } }).status).toBeGreaterThan(0)
   }, 120000)
 })
+
+// 後端是 node 直接跑 .ts，引用少寫 .ts 時 vitest 不會發現，正式的辦公室卻開不起來（2026-12-29）
+it('後端的檔案用 node 直接載入得起來', () => {
+  const files = ['flow.ts', 'dev.ts', 'telegram.ts', 'chief.ts'].map(f => join(import.meta.dirname, f))
+  const r = spawnSync(process.execPath, ['--input-type=module', '-e', files.map(f => `await import(${JSON.stringify(f)})`).join(';')], { encoding: 'utf8' })
+  expect(r.stderr).not.toContain('ERR_MODULE_NOT_FOUND'); expect(r.status).toBe(0)
+}, 30000)
