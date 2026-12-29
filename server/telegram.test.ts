@@ -12,7 +12,7 @@ const report = (x: Partial<ChiefReport> = {}): ChiefReport => ({ id: 'o/r#1', de
 
 function setup(flows: Flow[] = []) {
   const file = join(mkdtempSync(join(tmpdir(), 'office-tg-')), 'telegram.json')
-  const s = { flows, reports: [] as ChiefReport[], broken: false }, sent: string[] = [], docs: string[] = [], logs: string[] = []
+  const s = { flows, reports: [] as ChiefReport[], broken: false, deputy: false, now: Date.parse('2026-12-29T01:00:00Z') }, sent: string[] = [], docs: string[] = [], logs: string[] = []
   const close = (id: string, status: 'answered' | 'approved') => { for (const f of s.flows) for (const c of f.cards) if (c.id === id) c.status = status }
   const act = {
     approve: vi.fn((id: string) => close(id, 'approved')), reply: vi.fn((id: string) => close(id, 'answered')), answerRound: vi.fn((id: string, _a?: Record<number, string>) => { for (const f of s.flows) { const r = f.cards.find(c => c.id === id)?.round; for (const c of f.cards) if (c.round === r) c.status = 'answered' } }),
@@ -22,7 +22,7 @@ function setup(flows: Flow[] = []) {
     writeRule: vi.fn(async () => ({ url: 'https://github.com/o/r/pull/9' })), dismissRule: vi.fn(),
   }
   const api: Api = async (_m, p, doc) => { if (s.broken) throw new Error('斷線'); if (doc) docs.push(doc.name); else sent.push(String(p.text)) }
-  const make = () => createTelegram({ api, user: 42, file, flows: () => s.flows, reports: () => s.reports, act, log: x => logs.push(x) })
+  const make = () => createTelegram({ api, user: 42, file, flows: () => s.flows, reports: () => s.reports, act, deputy: () => s.deputy, now: () => s.now, log: x => logs.push(x) })
   const t = make()
   return { s, t, act, sent, docs, logs, make, do: async (cmd: string, target: unknown = '', text = '') => { try { return await t.command({ cmd, target, text }) } finally { await t.sync() } } }
 }
@@ -54,6 +54,27 @@ describe('傳到手機', () => {
     await o.t.sync(); expect(o.sent).toEqual([])
     o.s.flows[0].dev!.slices![1].status = 'done'; await o.t.sync(); await o.t.sync()
     expect(o.sent).toHaveLength(1); expect(o.sent[0]).toContain('2/2「功能2」')
+  })
+})
+
+describe('副局長代理中', () => {
+  const qa = () => card('a', { kind: 'approval', action: 'qa' })
+  it('要決定的事不傳給局長，但有編號、交得進去；處理完就不會再傳', async () => {
+    const o = setup([flow({ cards: [qa()] })]); o.s.deputy = true; await o.t.sync()
+    expect(o.sent).toEqual([]); expect(await o.do('list')).toContain('#1 ')
+    await o.do('say', 1, '通過'); expect(o.act.reply).toHaveBeenCalledWith('a', '通過')
+    o.s.now += 3600_000; await o.t.sync(); expect(o.sent).toEqual([])
+  })
+  it('30 分鐘沒人處理才傳，編號不變、只傳一次，重開也照算', async () => {
+    const o = setup([flow({ cards: [card('a', { kind: 'approval', action: 'design' })] })]); o.s.deputy = true; await o.t.sync()
+    o.s.now += 29 * 60_000; await o.make().sync(); expect(o.sent).toEqual([])
+    o.s.now += 60_000; await o.make().sync(); await o.make().sync()
+    expect(o.sent).toHaveLength(1); expect(o.sent[0]).toContain('👉 回「#1 同意」'); expect(o.docs).toEqual(['design.html'])
+  })
+  it('局長回來了：還沒處理的馬上傳；代理前已經傳過的不重傳', async () => {
+    const o = setup([flow({ cards: [card('old')] })]); await o.t.sync(); expect(o.sent).toHaveLength(1)
+    o.s.deputy = true; o.s.flows[0].cards.push(card('new', { round: 'r2' })); await o.t.sync(); expect(o.sent).toHaveLength(1)
+    o.s.deputy = false; await o.t.sync(); expect(o.sent).toHaveLength(2); expect(o.sent[1]).toContain('問題 new')
   })
 })
 
