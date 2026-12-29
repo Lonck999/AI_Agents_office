@@ -94,6 +94,7 @@ export function parsePlan(text: string, sha: string): QaPlan | string {
     const dir = typeof s?.dir === 'string' ? s.dir.replace(/^\.\/|\/$/g, '') || '.' : ''
     if (!/^[\w.-]+(\/[\w.-]+)*$/.test(dir) || dir.split('/').some(p => p === '..' || (p.startsWith('.') && p !== '.'))) return `開網站的資料夾不合格式：${String(s?.dir)}`
     if (typeof s.script !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9:_-]*$/.test(s.script)) return `npm script 名稱不合格式：${String(s?.script)}`
+    if (s.port === null) delete s.port // 不開 port 的 script（例如建資料庫），AI 常寫成 null，當成沒寫
     if (s.port !== undefined && !(Number.isInteger(s.port) && (s.port as number) >= 1024 && (s.port as number) <= 65535)) return `port 不合格式：${String(s.port)}`
     s.dir = dir
   }
@@ -781,7 +782,7 @@ ${last}
 ` : ''}${hint ? `局長給的提示：${hint}
 ` : ''}
 怎麼寫（做法參考 affaan-m/ECC 的 e2e-runner，MIT）：
-1. start：要把網站開起來，在哪些資料夾跑哪個 npm script（只能用那個資料夾的 package.json 裡已經有的 script，例如 dev），各開在哪個 port。後端、前端都要開就都列，照啟動順序；要先建資料庫或放測試資料的，也用 package.json 裡的 script 列在最前面。
+1. start：要把網站開起來，在哪些資料夾跑哪個 npm script（只能用那個資料夾的 package.json 裡已經有的 script，例如 dev），各開在哪個 port（不開 port 的 script 就不要寫 port 這一欄）。後端、前端都要開就都列，照啟動順序；要先建資料庫或放測試資料的，也用 package.json 裡的 script 列在最前面。
 2. url：全部開好之後，瀏覽器要打開的網址，只能是 http://localhost:port 開頭。
 3. steps：照使用者真的會做的順序，每條驗收條件至少一步。每步寫「做什麼」（點哪個按鈕、在哪一格輸入什麼）和「應該看到什麼」（看得到、可以檢查的結果）。
 4. 正常的流程之外也要測：必填沒填就送出、輸入不合規定的值、沒有資料時的畫面、重新整理後資料還在不在（有存資料的話）。有畫面的話加 1～2 步輸入極端資料（例如 40 字的名稱、1,234,567 這種大數字、emoji），看畫面不會爆版、文字有截斷或換行。
