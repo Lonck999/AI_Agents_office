@@ -23,8 +23,8 @@ export function waitLabel(h: number) {
 export const activeItems = (m: Pick<Member, 'items'>) =>
   (m.items || []).filter(a => a.status !== 'confirmed' && a.status !== 'dismissed')
 
-// 科室：六個內建（可隱藏）+ 使用者自己新增的（都存在私人資料 data/users/<id>/floors），「其他」永遠在最後
-export const BASE_DEPTS = ['工作', '副業', '家庭', '學習', '財務', '知識']
+// 科室：七個內建（可隱藏）+ 使用者自己新增的（都存在私人資料 data/users/<id>/floors），「其他」永遠在最後
+export const BASE_DEPTS = ['工作', '遊戲', '副業', '家庭', '學習', '財務', '知識']
 export const OTHER_DEPT = '其他'
 export const DEPTS = [...BASE_DEPTS, OTHER_DEPT]
 /** 新專案的名稱／說明檢查，沒問題回傳 '' */
@@ -113,7 +113,7 @@ export const projectCoins = (list: Project[] = []) => list.reduce((n, p) => n + 
 
 export const MAX_CUSTOM_DEPTS = 10
 export const DEPTC: Record<string, number> = {
-  工作: 0x4a6fa5, 副業: 0xc98aa0, 家庭: 0xd39a5f, 學習: 0x3f8f7a, 財務: 0xb8973a, 知識: 0x7a6aa8, 其他: 0x8d877e,
+  工作: 0x4a6fa5, 遊戲: 0x6f9a52, 副業: 0xc98aa0, 家庭: 0xd39a5f, 學習: 0x3f8f7a, 財務: 0xb8973a, 知識: 0x7a6aa8, 其他: 0x8d877e,
 }
 // 新增科室的顏色：用名字雜湊挑，同名永遠同色
 const EXTRA_COLORS = [0x5b8fa8, 0xa8685b, 0x6b8f4e, 0x9a6bb0, 0xc27a4a, 0x4f8a80, 0xb5677d, 0x8a7f3a]

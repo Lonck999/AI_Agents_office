@@ -6,7 +6,7 @@
 import { homedir, tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import type { Config } from './config.ts'
-import { appendFileSync, mkdirSync } from 'node:fs'
+import { appendFileSync, copyFileSync, mkdirSync } from 'node:fs'
 import { claudeStreamDone, lastStreamResult, run } from './run.ts'
 import { skillPlugin } from './skills.ts'
 import { claudePartial, claudeUse, report } from './usage.ts'
@@ -20,6 +20,15 @@ export const BASH_ALLOW = [
   'git status', 'git status:*', 'git diff', 'git diff:*', 'git log', 'git log:*',
   'git rm:*', // 刪檔只能用 git rm（rm 被擋）：只動得到自己的 worktree，後端 commit 前看得到
 ].map(c => `Bash(${c})`)
+
+/** Godot 的測試指令：這個 app 可能裝在沙盒讀不到的地方（~/.claude），所以每次複製一份到暫存資料夾 */
+export function godotScript(to = join(tmpdir(), 'office-godot')): string {
+  mkdirSync(to, { recursive: true })
+  const file = join(to, 'godot-test.sh')
+  copyFileSync(join(import.meta.dirname, 'godot-test.sh'), file)
+  return file
+}
+export const godotCommand = () => `sh ${join(tmpdir(), 'office-godot', 'godot-test.sh')}`
 
 /** 沙盒裡的指令讀不到的地方：帳號憑證、AI 登入、這個 app 的私人資料 */
 export function denyRead(dataDir: string): string[] {
@@ -50,7 +59,7 @@ export function claudeArgs(dataDir: string, turns = LIMITS.turns, skillArgs: str
     '-p', '--restricted', '--strict-mcp-config', '--no-session-persistence', ...skillArgs,
     '--settings', JSON.stringify(sandboxSettings(dataDir)),
     '--tools', ['Read', 'Edit', 'Write', 'Glob', 'Grep', 'Bash', ...skill].join(','),
-    '--allowedTools', 'Read', 'Edit', 'Write', 'Glob', 'Grep', ...skill, ...BASH_ALLOW,
+    '--allowedTools', 'Read', 'Edit', 'Write', 'Glob', 'Grep', ...skill, ...BASH_ALLOW, `Bash(${godotCommand()}:*)`,
     '--disallowedTools', 'WebFetch', 'WebSearch', 'Bash(git push:*)', 'Bash(git commit:*)', 'Bash(git merge:*)', 'Bash(curl:*)', 'Bash(rm:*)',
     '--permission-mode', 'dontAsk', '--permission-prompts', 'none',
     '--max-turns', String(turns), '--output-format', 'stream-json', '--verbose',
@@ -74,6 +83,7 @@ export async function code(cfg: Config, dataDir: string, dir: string, prompt: st
   try { mkdirSync(logDir, { recursive: true }) } catch { /* 寫不了紀錄不影響工作 */ }
   const note = (s: string) => { try { appendFileSync(log, s) } catch { /* 同上 */ } }
   // npm 的快取放暫存資料夾（沙盒裡寫不進 ~/.npm）
+  godotScript()
   const plug = skillPlugin(skills)
   const r = await run('claude', claudeArgs(dataDir, lim.turns, plug.args), {
     timeout: lim.minutes * 60e3, cwd: dir, input: prompt, doneWhen: claudeStreamDone,

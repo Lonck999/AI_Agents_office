@@ -6,7 +6,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { parseEnv } from 'node:util'
-import { openRound, ROLE_NAME, STAGE_TEXT, stageText, suggestionOf } from '../src/domain/flow.ts'
+import { openRound, roleName, STAGE_TEXT, stageText, suggestionOf } from '../src/domain/flow.ts'
 import { ISSUE_KINDS } from '../src/domain/chief.ts'
 import type { ChiefPattern, ChiefReport, Flow } from '../src/domain/types.ts'
 
@@ -65,7 +65,7 @@ export interface Item {
   info?: boolean
   doc?: () => Doc | null
 }
-const OK_TEXT: Record<string, string> = { slices: '同意這樣切', design: '同意設計', continue: '繼續', review: '再修一輪', push: '同意 push 並開 PR', qa: '通過' }
+const OK_TEXT: Record<string, string> = { slices: '同意這樣切', design: '同意設計', continue: '繼續', review: '再修一輪', push: '同意 push 並開 PR', qa: '通過', brief: '同意，開始做', play: '可以，開 PR' }
 
 /** 沒設 CI 時科長自己跑測試的證據：哪個 commit、結果、輸出最後幾行（#16） */
 export function testedLine(r: ChiefReport) {
@@ -105,7 +105,7 @@ export function itemsOf(flows: Flow[], reports: ChiefReport[], a: Actions, patte
       const from = list[0].from, any = list.some(c => suggestionOf(c.text))
       out.push({
         key: `round:${list.map(c => c.id).join(',')}`,
-        text: `${head}${ROLE_NAME[from]}問你 ${list.length} 題：\n${list.map((c, i) => `${i + 1}. ${c.text}`).join('\n')}\n\n${any ? '全部照建議就回「同意」。' : ''}要自己答就一題一行寫「第幾題. 回答」，例如「2. 不用」${any ? '，沒寫到的照建議' : ''}。`,
+        text: `${head}${roleName(f.dept, from)}問你 ${list.length} 題：\n${list.map((c, i) => `${i + 1}. ${c.text}`).join('\n')}\n\n${any ? '全部照建議就回「同意」。' : ''}要自己答就一題一行寫「第幾題. 回答」，例如「2. 不用」${any ? '，沒寫到的照建議' : ''}。`,
         ...(any && { ok: '全部照建議', onOk: () => { void a.answerRound(list[0].id) } }),
         onReply: t => { void a.answerRound(list[0].id, roundAnswers(t, list.length)) },
       })
@@ -114,7 +114,7 @@ export function itemsOf(flows: Flow[], reports: ChiefReport[], a: Actions, patte
       const approval = c.kind === 'approval', plan = approval && !c.action ? f.sa.plan : undefined
       out.push({
         key: `card:${c.id}`,
-        text: `${head}${ROLE_NAME[c.from]}${approval ? '請你決定' : '問你'}：\n${c.text}${plan ? `\n\n技術棧：\n${plan.stack}\n\n說明：\n${plan.summary}` : ''}`
+        text: `${head}${roleName(f.dept, c.from)}${approval ? '請你決定' : '問你'}：\n${c.text}${plan ? `\n\n技術棧：\n${plan.stack}\n\n說明：\n${plan.summary}` : ''}`
           + (!approval ? '' : c.action === 'qa' ? '\n\n回「測」，Claude 會把網站開起來、用瀏覽器照步驟點一遍，再把結果交回來。' : c.action === 'push' ? '\n\n不同意就回原因，會先停著。' : c.action === 'continue' || c.action === 'review' ? '\n\n想給提示就直接回，會帶著提示繼續。' : '\n\n要改就回意見。'),
         ...(approval && { ok: OK_TEXT[c.action || ''] || '同意', onOk: () => { void a.approve(c.id) } }),
         onReply: t => { void a.reply(c.id, t) },
@@ -128,6 +128,8 @@ export function itemsOf(flows: Flow[], reports: ChiefReport[], a: Actions, patte
   }
   for (const r of reports) {
     const head = `【${r.repo} #${r.number}】${r.title}\n`
+    if (r.state === 'request' && r.auto) continue // 局長玩過這一版，科長正在自己合併
+    if (r.state === 'merged' && r.auto) out.push({ key: `auto:${r.id}@${r.sha}`, info: true, text: `${head}✅ 你試玩說可以的那一版，科長看過、測試也過了，已經合併。\n${r.url}` })
     if (r.state === 'request') out.push({
       key: `merge:${r.id}@${r.sha}`, ok: '同意合併', onOk: async () => { const x = await a.merge(r.id, r.sha); return `${r.repo} #${r.number} 合併好了。${x.note || ''}` },
       text: `${head}${r.dept}科長看完了，請求合併到 ${r.base}：\n${r.verdict?.summary || ''}${testedLine(r)}\n\n${r.url}`,

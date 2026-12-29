@@ -2,7 +2,7 @@
 // 1F 服務大廳：本機裝的 skill（~/.claude/skills）各適合哪些角色。SA 切小功能時只能從勾過的指派（2026-12-28）
 import { onMounted, ref } from 'vue'
 import { api } from '../runtime/api'
-import { ROLE_NAME } from '../domain/flow'
+import { ROLE_NAME } from '../domain/floors'
 import type { DevRole } from '../domain/types'
 
 interface Skill { name: string; description: string; roles: DevRole[] }

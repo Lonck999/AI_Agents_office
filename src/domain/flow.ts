@@ -1,15 +1,7 @@
 // 工作流程的共用規則（純函式）：角色名稱、要局長處理的卡片、動畫的時間軸
 import type { Beat, ChiefReport, DevStatus, DevTask, Flow, FlowCard, FlowRole } from './types'
 
-export const ROLE_NAME: Record<FlowRole | 'sorter' | 'chief', string> = { sorter: '分類', pm: 'PM', sa: 'SA', design: '設計', db: '資料庫', be: '後端', fe: '前端', qa: '測試', chief: '科長' }
-/** 目前只有工作科有 PM、SA（其他科室的團隊之後再定） */
-export const TEAM_DEPTS = ['工作']
-export const hasTeam = (dept: string | undefined) => !!dept && TEAM_DEPTS.includes(dept)
-/** 科室固定的團隊角色（不含科長） */
-export const TEAM_ROLES: readonly FlowRole[] = ['pm', 'sa', 'design', 'db', 'be', 'fe', 'qa']
-/** 本機版每層固定的 AI 角色數：科長＋團隊 */
-/** 科長＋團隊；沒團隊回 0（不顯示「1 位團隊」，那 1 位只是科長） */
-export const teamSize = (dept: string) => (hasTeam(dept) ? 1 + TEAM_ROLES.length : 0)
+export { hasTeam, roleName, teamSize } from './floors'
 
 /** 這個科室團隊手上還沒結案的專案（佈告欄關掉的不算） */
 export const activeProjects = (flows: Flow[], projects: { id: string; status: string }[], dept: string) =>
@@ -41,12 +33,13 @@ export const sortingFlow = (flows: Flow[]) => flows.find(f => f.stage === 'sort'
 
 export const STAGE_TEXT: Record<Flow['stage'], string> = {
   sort: '分類中', repo: '等你確認科室和 repo', creating: '建 repo 中', 'pm-ask': 'PM 在問需求', 'sa-plan': 'SA 規劃中',
-  'sa-ask': 'SA 有疑問，PM 在問你', review: '架構等你確認', approved: '架構已同意，準備開工', 'no-team': '這個科室還沒有團隊',
+  brief: '玩法說明等你同意', 'sa-ask': 'SA 有疑問，PM 在問你', review: '架構等你確認', approved: '架構已同意，準備開工', 'no-team': '這個科室還沒有團隊',
   dev: '開發中', 'pr-ask': '寫完了，正在 push 並開 PR', pr: 'PR 已開，交給科長', change: 'PM 在看你的回報', 'change-ask': 'PM 有問題要問你',
 }
 
 /** 流程現在的狀態文字；PR 開好之後看科長的報告：合併了就寫已合併，不要一直寫「交給科長」 */
-export function stageText(f: Pick<Flow, 'stage' | 'dev'>, reports: Pick<ChiefReport, 'url' | 'state'>[] = []) {
+export function stageText(f: Pick<Flow, 'stage' | 'dev'> & Partial<Pick<Flow, 'cards'>>, reports: Pick<ChiefReport, 'url' | 'state'>[] = []) {
+  if (f.stage === 'dev' && f.cards?.some(c => c.action === 'play' && c.status === 'open')) return '做好了，等你試玩'
   if (f.stage !== 'pr' || !f.dev?.pr) return STAGE_TEXT[f.stage]
   const r = reports.find(x => x.url === f.dev!.pr)
   if (r?.state === 'merged') return 'PR 已合併，可以回報 bug 或加功能'

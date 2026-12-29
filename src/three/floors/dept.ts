@@ -2,7 +2,8 @@
 import * as THREE from 'three'
 import { SOFT, animalOf, waitH } from '../../domain/rules'
 import { chiefCounts } from '../../domain/chief'
-import { activeProjects, DEV_STATUS, hasTeam, ROLE_NAME, roleIcon, teamSize, wallTasks } from '../../domain/flow'
+import { activeProjects, DEV_STATUS, hasTeam, roleIcon, roleName, teamSize, wallTasks } from '../../domain/flow'
+import { floorOf } from '../../domain/floors'
 import type { FlowRole } from '../../domain/types'
 import type { Actor } from '../actors'
 import { DESK_OFF, DEV_POD, POD_D, POD_OF, POD_W, SEAT, SEAT_SLOT, STAFF_ROW_Z, TEAM_POD } from '../team'
@@ -80,20 +81,12 @@ function chief(b: Build, g: THREE.Group, f: number, dept: string) {
 }
 
 /**
- * 科室團隊（目前只有工作科）：前排兩座 4 人玻璃隔間——
- *   企劃座：PM（柴犬）、SA（貓咪）、設計（狐狸，貝雷帽）、測試（戴眼鏡的熊）
- *   開發座：資料庫、後端、前端（兔子，用毛色和配件區分）
+ * 科室團隊：誰、長什麼樣子看樓層範本（domain/floors.ts）；座位照角色代號固定，沒有的角色就是空桌
  * 走路、下樓、頭上圖示由 actors.ts 每幀處理
  */
-const TEAM: { role: FlowRole; animal: string; kind?: string; fur?: number; beret?: number; scarf?: number }[] = [
-  { role: 'pm', animal: 'shiba' }, { role: 'sa', animal: 'cat' }, { role: 'design', animal: 'fox', beret: 0x8f2b3a },
-  { role: 'db', animal: 'bunny', fur: 0xb9b2a6, scarf: 0x3f6fb5 }, { role: 'be', animal: 'bunny', kind: 'codex', fur: 0xf3c48f },
-  { role: 'fe', animal: 'bunny', kind: 'code', fur: 0xf7efe4 },
-  { role: 'qa', animal: 'bear', kind: 'codex', fur: 0xd8c3a5 },
-]
 const DEV_ROLES = new Set<FlowRole>(['design', 'db', 'be', 'fe', 'qa'])
 function team(b: Build, g: THREE.Group, f: number, dept: string, glass: THREE.Material, color: number) {
-  const { S, nav } = b
+  const { S, nav } = b, TEAM = floorOf(dept).team
   for (const pod of [TEAM_POD, DEV_POD]) {
     const [px, pz] = pod
     rug(g, px, pz, POD_W - .2, POD_D - .2, blend(color, 0xf1ede6, .55), .01)
@@ -105,7 +98,7 @@ function team(b: Build, g: THREE.Group, f: number, dept: string, glass: THREE.Ma
   const flows = S.flows.filter(x => x.dept === dept)
   const waiting = flows.some(x => x.cards.some(c => c.status === 'open'))
   for (const t of TEAM) {
-    const mk = () => { const o = makeBunny(t.kind || 'chat', 0, { animal: t.animal, fur: t.fur, beret: t.beret, scarf: t.scarf }); o.rotation.y = Math.PI; o.position.y = -.1; return o }
+    const mk = () => { const o = makeBunny(t.kind || 'chat', 0, { animal: t.animal, fur: t.fur, beret: t.beret, scarf: t.scarf, prop: t.prop }); o.rotation.y = Math.PI; o.position.y = -.1; return o }
     const home = mk(); g.add(home)
     const [sx, sz] = SEAT[t.role], chair = put(g, makeChair(), sx, 0, sz)
     const lobby = b.floors[1], visitor = lobby ? mk() : null
@@ -117,8 +110,8 @@ function team(b: Build, g: THREE.Group, f: number, dept: string, glass: THREE.Ma
       beats: flows.flatMap(x => x.beats.filter(y => y.actor === t.role)).sort((p, q) => p.at.localeCompare(q.at)),
       tags: [], alert: t.role === 'pm' && waiting, idle: roleIcon(S.flows, dept, t.role), talk, talkTag: {},
     }
-    const name = `${dept}科 ${ROLE_NAME[t.role]}`
-    const homeTag = { key: `r:${dept}:${t.role}`, o: home, f, text: ROLE_NAME[t.role], icon: '', aria: name, act, tag: {} }
+    const name = `${dept}科 ${roleName(dept, t.role)}`
+    const homeTag = { key: `r:${dept}:${t.role}`, o: home, f, text: roleName(dept, t.role), icon: '', aria: name, act, tag: {} }
     b.roles.push(homeTag); a.tags.push(homeTag.tag)
     if (visitor) { const vt = { key: `r1:${dept}:${t.role}`, o: visitor, f: 1, text: name, icon: '', aria: name + '在交流區', act, tag: {} }; b.roles.push(vt); a.tags.push(vt.tag) }
     b.talks.push({ key: `t:${dept}:${t.role}`, o: talk, f, tag: a.talkTag })
@@ -133,7 +126,7 @@ const WALL_ROWS = 6
 function taskWall(b: Build, g: THREE.Group, dept: string) {
   put(g, rbox(6.2, 2.4, .14, mat(0x1d1f22, .4)), -2, 2.2, -11.5)
   const list = wallTasks(b.S.flows, dept)
-  const rows = list.slice(0, WALL_ROWS).map(t => ({ who: ROLE_NAME[t.role], title: t.title, status: DEV_STATUS[t.status], st: t.status }))
+  const rows = list.slice(0, WALL_ROWS).map(t => ({ who: roleName(dept, t.role), title: t.title, status: DEV_STATUS[t.status], st: t.status }))
   const title = rows.length ? `任務牆・${list.filter(t => t.status === 'done').length}/${list.length} 完成` : '任務牆・還沒有任務'
   put(g, taskScreen(5.9, 2.1, title, rows, Math.max(0, list.length - WALL_ROWS)), -2, 2.2, -11.42)
 }
