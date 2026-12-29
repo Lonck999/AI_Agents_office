@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Config, KeyProvider, Provider } from './config.ts'
 import { claudeJSONDone, run, version } from './run.ts'
+import { apiTokens, claudeUse, report } from './usage.ts'
+import type { AiUse } from '../src/domain/usage.ts'
 
 export const PROVIDERS: { id: Provider; name: string; kind: 'cli' | 'key'; hint: string }[] = [
   { id: 'claude-code', name: 'Claude（Claude Code 訂閱）', kind: 'cli', hint: '安裝 Claude Code 後在終端機跑 claude，照指示登入你的 Claude 帳號' },
@@ -40,6 +42,9 @@ function fail(msg: string): never { throw new Error(msg) }
 export async function sample(cfg: Config, prompt: string, chosen: Provider | undefined = cfg.ai?.provider, opts: { timeout?: number; maxTokens?: number } = {}): Promise<string> {
   const timeout = opts.timeout ?? 180000
   const provider: Provider = chosen || fail('還沒選 AI。')
+  const t0 = Date.now(), use: Partial<AiUse> = {}
+  let ok = false
+  const done = (text: string) => { ok = true; return text }
   const quiet = mkdtempSync(join(tmpdir(), 'office-ai-')) // 在空資料夾跑，CLI 不會讀到任何專案設定
   // 提示一律從 stdin 傳：PR 的 diff 可能很長，放在參數裡會超過系統上限
   try {
@@ -49,34 +54,42 @@ export async function sample(cfg: Config, prompt: string, chosen: Provider | und
       if (!r.ok) fail('Claude Code 沒有回應：' + (r.err || r.out).trim().slice(0, 300))
       let j: { result?: string; is_error?: boolean } = {}
       try { j = JSON.parse(r.out) } catch { fail('Claude Code 沒有回應：' + r.out.trim().slice(0, 300)) }
-      return j.is_error ? fail('Claude Code 出錯了：' + (j.result || '').slice(0, 300)) : (j.result || '').trim()
+      Object.assign(use, claudeUse(j as Record<string, unknown>))
+      return j.is_error ? fail('Claude Code 出錯了：' + (j.result || '').slice(0, 300)) : done((j.result || '').trim())
     }
     if (provider === 'codex') {
       const out = join(quiet, 'last.txt')
       const r = await run('codex', ['exec', '--skip-git-repo-check', '--sandbox', 'read-only', '--output-last-message', out, '-'], { timeout, cwd: quiet, input: prompt })
       if (!r.ok) fail('Codex 沒有回應：' + (r.err || r.out).trim().slice(-300))
-      return readFileSync(out, 'utf8').trim()
+      return done(readFileSync(out, 'utf8').trim())
     }
     if (provider === 'gemini-cli') {
       const r = await run('gemini', ['--skip-trust', '-p', '請依照上面的內容回答。', '-o', 'text'], { timeout, cwd: quiet, input: prompt })
-      return r.ok ? r.out.trim() : fail('Gemini CLI 沒有回應：' + (r.err || r.out).trim().slice(0, 300))
+      return r.ok ? done(r.out.trim()) : fail('Gemini CLI 沒有回應：' + (r.err || r.out).trim().slice(0, 300))
     }
     const key = cfg.keys?.[provider] || fail('還沒填 API key。')
     const model = (cfg.ai?.provider === provider && cfg.ai?.model) || DEFAULT_MODEL[provider]
+    use.model = model
     if (provider === 'anthropic') {
       const j = await post('https://api.anthropic.com/v1/messages', { 'x-api-key': key, 'anthropic-version': '2023-06-01' },
         { model, max_tokens: opts.maxTokens ?? 1024, messages: [{ role: 'user', content: prompt }] }, timeout)
-      return (j.content || []).map((c: { text?: string }) => c.text || '').join('').trim()
+      use.tokens = apiTokens(provider, j)
+      return done((j.content || []).map((c: { text?: string }) => c.text || '').join('').trim())
     }
     if (provider === 'openai') {
       const j = await post('https://api.openai.com/v1/chat/completions', { authorization: 'Bearer ' + key },
         { model, messages: [{ role: 'user', content: prompt }] }, timeout)
-      return String(j.choices?.[0]?.message?.content || '').trim()
+      use.tokens = apiTokens(provider, j)
+      return done(String(j.choices?.[0]?.message?.content || '').trim())
     }
     const j = await post(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, { 'x-goog-api-key': key },
       { contents: [{ parts: [{ text: prompt }] }] }, timeout)
-    return String(j.candidates?.[0]?.content?.parts?.map((p: { text?: string }) => p.text || '').join('') || '').trim()
-  } finally { rmSync(quiet, { recursive: true, force: true }) }
+    use.tokens = apiTokens(provider, j)
+    return done(String(j.candidates?.[0]?.content?.parts?.map((p: { text?: string }) => p.text || '').join('') || '').trim())
+  } finally {
+    report({ ...use, ok, secs: Math.round((Date.now() - t0) / 1000) })
+    rmSync(quiet, { recursive: true, force: true })
+  }
 }
 
 async function post(url: string, headers: Record<string, string>, body: unknown, timeout = 180000) {

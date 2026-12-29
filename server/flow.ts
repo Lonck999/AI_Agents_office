@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import type { Config } from './config.ts'
 import { sample } from './ai.ts'
 import { run } from './run.ts'
+import { asUser } from './usage.ts'
 import { hasTeam, inlineTokens, openRound, suggestionOf } from '../src/domain/flow.ts'
 import type { Beat, ChiefReport, Flow, FlowCard, FlowRole, FlowsDoc, Project } from '../src/domain/types.ts'
 import { createDev, firstN, qaPassed, type DevCtx } from './dev.ts'
@@ -161,6 +162,9 @@ export function createFlows(d: FlowDeps) {
       .finally(() => { const g = get(id); if (g && label && g.busy === label) save({ ...g, busy: undefined }) })
   }
 
+  /** 問 AI，花費記在這個人頭上 */
+  const ask = <T,>(f: Flow, who: string, what: string, prompt: string) => asUser({ flow: f.id, dept: f.dept, who, what }, () => askJSON<T>(d.config(), prompt))
+
   // ---------- 分類 ----------
   /** 新建的專案（還沒分科室、還沒上 GitHub）開一個流程，企鵝頭上冒 ❗ */
   function startNew() {
@@ -177,7 +181,7 @@ export function createFlows(d: FlowDeps) {
     const p = project(f) || fail('找不到這個專案')
     const depts = d.depts()
     const asked = f.sort.msgs.filter(m => m.who === 'ai').length
-    const r = await askJSON<{ done?: boolean; question?: string; dept?: string; isNew?: boolean; reason?: string; repoName?: string }>(d.config(),
+    const r = await ask<{ done?: boolean; question?: string; dept?: string; isNew?: boolean; reason?: string; repoName?: string }>(f, 'sorter', '分類',
 `你是「專案開發局」1F 佈告欄旁的分類員。局長剛公布一個新專案，你要決定它歸哪個科室。
 
 現有科室：${depts.join('、')}
@@ -235,7 +239,7 @@ ${f.sort.msgs.map(m => (m.who === 'ai' ? '你：' : '局長：') + m.text).join(
   async function pmStep(f: Flow) {
     const p = project(f) || fail('找不到這個專案')
     const rounds = new Set(f.cards.filter(c => c.from === 'pm' && !c.text.startsWith('SA 想知道')).map(c => c.round)).size
-    const r = await askJSON<{ done?: boolean; questions?: unknown; requirements?: string }>(d.config(),
+    const r = await ask<{ done?: boolean; questions?: unknown; requirements?: string }>(f, 'pm', '問需求',
 `你是「${f.dept}科」的 PM。局長要做一個新專案，你要把需求問清楚，之後交給 SA 規劃架構。
 
 專案名稱：${p.name}
@@ -269,7 +273,7 @@ ${PM_ASK_RULES}
     const p = project(f) || fail('找不到這個專案')
     const asked = new Set(f.cards.filter(c => c.text.startsWith('SA 想知道')).map(c => c.round)).size
     const prev = f.sa.plan ? `\n上一版架構（局長有意見要修改）：\n技術棧：${f.sa.plan.stack}\n摘要：${f.sa.plan.summary}\n架構圖：\n${f.sa.plan.arch}\n流程圖：\n${f.sa.plan.flow}\n` : ''
-    const r = await askJSON<{ questions?: unknown; stack?: string; summary?: string; arch?: string; flow?: string }>(d.config(),
+    const r = await ask<{ questions?: unknown; stack?: string; summary?: string; arch?: string; flow?: string }>(f, 'sa', '規劃架構',
 `你是「${f.dept}科」的 SA（系統分析師），要依照 PM 的需求文件規劃專案架構、選技術棧。之後會分給前端、後端、資料庫三個工程師實作。
 
 專案名稱：${p.name}
@@ -312,7 +316,7 @@ ${prev}
   // PM 拿到局長對 SA 問題的回答：清楚就帶回去給 SA，不清楚就再問
   async function pmRelay(f: Flow, round: string) {
     const answered = f.cards.filter(c => c.round === round)
-    const r = await askJSON<{ clear?: boolean; questions?: unknown }>(d.config(),
+    const r = await ask<{ clear?: boolean; questions?: unknown }>(f, 'pm', '看回答',
 `你是「${f.dept}科」的 PM。SA 規劃架構時有疑問，你去問了局長，下面是局長的回答。判斷回答夠不夠清楚、SA 能不能照著做。
 
 ${answered.map((c, i) => `${i + 1}. ${c.text}\n   局長：${c.answer}`).join('\n')}
@@ -353,7 +357,7 @@ ${answered.map((c, i) => `${i + 1}. ${c.text}\n   局長：${c.answer}`).join('\
   }
   async function changeStep(f: Flow) {
     const ch = f.change!, bug = ch.kind === 'bug', rounds = ch.rounds
-    const r = await askBig<{ done?: boolean; questions?: unknown; title?: string; brief?: string }>(
+    const r = await asUser({ flow: f.id, dept: f.dept, who: 'pm', what: '看回報' }, () => askBig<{ done?: boolean; questions?: unknown; title?: string; brief?: string }>(
 `你是「${f.dept}科」的 PM。專案做好之後，局長${bug ? '回報了一個 bug' : '想加功能'}，你要問清楚再交給 SA。
 
 專案：${f.project}
@@ -375,7 +379,7 @@ ${PM_ASK_RULES}
 - 清楚了就寫 title（20 字內）和 brief（markdown 條列：${bug ? '重現步驟、實際結果、預期結果、影響範圍、未決事項' : '目標、使用者、要做的、不做的、怎樣算完成、未決事項'}）。不要猜原因或指定怎麼寫程式。
 
 還要問：{"done": false, "questions": ["問題1（建議：…）"]}
-清楚了：{"done": true, "title": "短標題", "brief": "markdown"}`)
+清楚了：{"done": true, "title": "短標題", "brief": "markdown"}`))
     const g = get(f.id)!, qs = strs(r.questions)
     if (!r.done && qs.length && rounds < PM_MAX_ROUNDS) {
       g.change!.rounds++

@@ -2,7 +2,7 @@
 //   node server/index.ts          （npm run dev 會一起開；npm start 會順便把 dist/ 當網站）
 import { randomUUID } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
-import { existsSync, readFileSync, statSync } from 'node:fs'
+import { appendFileSync, existsSync, readFileSync, statSync } from 'node:fs'
 import { extname, join, normalize, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createStore } from './store.ts'
@@ -19,6 +19,8 @@ import { createApi, createTelegram, readSettings } from './telegram.ts'
 import { deptList, deptNameError, projectError } from '../src/domain/rules.ts'
 import type { ChiefReportsDoc, FlowsDoc } from '../src/domain/types.ts'
 import type { Project } from '../src/domain/types.ts'
+import { onUse } from './usage.ts'
+import { addToDoc, type UsageDoc } from '../src/domain/usage.ts'
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
 const DATA = process.env.OFFICE_DATA || join(ROOT, 'data')
@@ -205,6 +207,16 @@ const chief = createChief({
 
 const floors = () => (store.get(PRIV, 'floors') as { depts?: string[]; hidden?: string[] }) || {}
 const depts = () => deptList(floors().depts || [], floors().hidden || [])
+
+// ---------- 花費紀錄：每叫一次 AI 記一筆 ----------
+onUse((tag, use) => {
+  const at = new Date().toISOString()
+  // 科長只知道 repo：對回這個 repo 的專案；對不到（別人的 repo）就記在 repo 名下
+  const p = tag.repo ? ((store.get(...PROJECTS) as { list?: Project[] })?.list || []).find(x => x.repo?.full === tag.repo) : undefined
+  const flow = tag.flow || p?.id || tag.repo || 'other'
+  appendFileSync(join(DATA, 'usage.jsonl'), JSON.stringify({ at, ...tag, flow, ...use }) + '\n', { mode: 0o600 })
+  store.set(PRIV, 'usage', { ...addToDoc(store.get(PRIV, 'usage') as UsageDoc | undefined, flow, tag.who, use), updatedAt: at })
+})
 
 // ---------- 工作流程 ----------
 const deputyOn = () => process.env.OFFICE_DEPUTY !== '0' && (store.get(PRIV, 'deputy') as { on?: boolean } | undefined)?.on === true
