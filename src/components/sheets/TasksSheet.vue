@@ -4,6 +4,7 @@ import { computed } from 'vue'
 import ChangeBox from '../ChangeBox.vue'
 import { DEV_STATUS, ROLE_NAME, stageText } from '../../domain/flow'
 import type { Flow } from '../../domain/types'
+import { useText } from '../../domain/usage'
 import { useOfficeStore } from '../../stores/office'
 import { useOffice } from '../../composables/useOffice'
 
@@ -21,7 +22,12 @@ const progress = (dev: NonNullable<Flow['dev']>) => {
   const list = dev.slices || dev.tasks
   return `${list.filter(x => x.status === 'done').length}/${list.length} ${dev.slices ? '個小功能' : ''}完成`
 }
-
+const roleName = (who: string) => (ROLE_NAME as Record<string, string>)[who] || '其他'
+/** 花最多的角色排前面 */
+const spent = (id: string) => {
+  const u = store.usage.flows[id]
+  return u && { all: u, by: Object.entries(u.by).sort((a, b) => b[1].usd - a[1].usd) }
+}
 </script>
 
 <template>
@@ -52,6 +58,11 @@ const progress = (dev: NonNullable<Flow['dev']>) => {
       </ul>
     </template>
     <p v-if="!f.dev?.tasks.length" class="hint">還沒分工：架構同意後，SA 會切成小功能，你同意切法後再分給大家。</p>
+    <details v-if="spent(f.id)" class="accept">
+      <summary>AI 用量：{{ useText(spent(f.id)!.all) }}</summary>
+      <ul><li v-for="[who, s] in spent(f.id)!.by" :key="who">{{ roleName(who) }}：{{ useText(s) }}</li></ul>
+      <p class="hint">金額是照 API 定價換算的參考值，訂閱方案不會另外扣。<template v-if="spent(f.id)!.all.unknown">有 {{ spent(f.id)!.all.unknown }} 次沒拿到完整用量，實際會再多一點。</template></p>
+    </details>
     <ChangeBox v-if="f.stage === 'pr' && !f.busy" :id="f.id" />
     <details v-if="f.past?.length" class="accept">
       <summary>之前做過的（{{ f.past.length }}）</summary>

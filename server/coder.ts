@@ -9,6 +9,7 @@ import type { Config } from './config.ts'
 import { appendFileSync, mkdirSync } from 'node:fs'
 import { claudeStreamDone, lastStreamResult, run } from './run.ts'
 import { skillPlugin } from './skills.ts'
+import { claudePartial, claudeUse, report } from './usage.ts'
 
 export const LIMITS = { minutes: 15, turns: 50 }
 
@@ -85,8 +86,10 @@ export async function code(cfg: Config, dataDir: string, dir: string, prompt: st
   })
   plug.cleanup()
   note(`${pending}${pending ? '\n' : ''}${((Date.now() - t0) / 1000).toFixed(0)}s\t結束：${r.killed ? '逾時被砍' : r.ok ? '完成' : '出錯'}\n`)
+  const last = lastStreamResult(r.out)
+  report({ ...(last ? claudeUse(last) : claudePartial(r.out)), ok: !r.killed && !!last && !last.is_error, secs: Math.round((Date.now() - t0) / 1000) })
   if (r.killed) return { ok: false, text: '', turns: 0, limit: 'time' }
-  const j = lastStreamResult(r.out) as { result?: string; subtype?: string; num_turns?: number; is_error?: boolean } | null
+  const j = last as { result?: string; subtype?: string; num_turns?: number; is_error?: boolean } | null
   if (!j) return { ok: false, text: '', turns: 0, error: 'Claude Code 沒有回應：' + (r.err || r.out).trim().slice(-300) }
   if (j.subtype === 'error_max_turns') return { ok: false, text: j.result || '', turns: j.num_turns || lim.turns, limit: 'turns' }
   return { ok: !j.is_error, text: (j.result || '').trim(), turns: j.num_turns || 0, error: j.is_error ? (j.result || '出錯了').slice(0, 300) : undefined }

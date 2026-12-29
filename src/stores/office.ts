@@ -1,3 +1,4 @@
+import type { UsageDoc } from '../domain/usage'
 import { acceptHMRUpdate, defineStore } from 'pinia'
 import { computed, ref, shallowRef } from 'vue'
 import type { CollectionRef, Db, DocRef, Sample, User } from '../runtime/types'
@@ -52,6 +53,8 @@ export const useOfficeStore = defineStore('office', () => {
   const chiefReports = ref<ChiefReport[]>([])
   const chiefPatterns = ref<ChiefPattern[]>([])
   const flows = ref<Flow[]>([])
+  /** AI 花費紀錄的加總（後端記） */
+  const usage = ref<UsageDoc>({ flows: {} })
   /** 副局長在暫代局長職務（後端照這個決定要不要代理） */
   const deputyOn = ref(false)
   /** 只有會影響 3D 場景的部分變了才重蓋（busy 文字之類的不算） */
@@ -335,6 +338,7 @@ export const useOfficeStore = defineStore('office', () => {
           chiefPatterns.value = Array.isArray(v?.patterns) ? v.patterns : []
           chiefMeta.value = { checkedAt: v?.checkedAt, nextAt: v?.nextAt, running: !!v?.running, error: v?.error }
         }, () => {})
+        priv.doc('usage').onSnapshot(d => { const v = d.exists ? d.data() : null; usage.value = v?.flows && typeof v.flows === 'object' ? v as unknown as UsageDoc : { flows: {} } }, () => {})
         deputyRef = priv.doc('deputy')
         deputyRef.onSnapshot(d => { deputyOn.value = !!(d.exists && d.data()?.on === true) }, () => {})
         priv.doc('flows').onSnapshot(d => { const v = d.exists ? d.data()?.list : null; flows.value = Array.isArray(v) ? v : [] }, () => {})
@@ -377,7 +381,7 @@ export const useOfficeStore = defineStore('office', () => {
     status, myKey, myId, hasSample, raw, reqs, secretItems, profileNames, guestPreview, lastSeen, muted, customDepts, hiddenDepts, deptList,
     lockDoc, lockLoaded, hasPin, isUnlocked, doorState, touch,
     projects, addProject, closeProject, reopenProject, requestGithub, completeStep,
-    chiefRepos, chiefReports, chiefPatterns, chiefMeta, saveChiefRepos, flows, flowsKey, deputyOn, setDeputy,
+    chiefRepos, chiefReports, chiefPatterns, chiefMeta, saveChiefRepos, flows, usage, flowsKey, deputyOn, setDeputy,
     members, me, hostM, isHost, reqKey, myReq, visibleMsgs, unread, waitingCount, coinsEarned,
     memberName, toLabel, speaker, recentEvents, usedToday,
     saveMember, saveDesk, setItemStatus, addItem, sendMsg, sendEvent, saveReq, setReqStatus, sendRequest,

@@ -18,6 +18,7 @@ import type { Config } from './config.ts'
 import { code, LIMITS, type CodeResult } from './coder.ts'
 import { allowedByRole, listSkills, pickSkills, skillNote, type SkillInfo } from './skills.ts'
 import { run } from './run.ts'
+import { asUser } from './usage.ts'
 import { createVerify, type Verify } from './verify.ts'
 import { ROLE_BRANCH, type Workspace } from './workspace.ts'
 
@@ -296,10 +297,14 @@ export function createDev(c: DevCtx) {
   const testSlots = createSlots(2) // 跑測試不佔 AI 的名額，但也不要一次全開
   const runTests = c.verify || createVerify(c.dataDir)
   const allowed = (): Partial<Record<DevRole, SkillInfo[]>> => (c.skills ? c.skills() : allowedByRole(listSkills(), c.config().skills || {}))
+  /** 花費記在這個人頭上 */
+  const as = <T,>(f: Flow, who: string, what: string, fn: () => T) => asUser({ flow: f.id, dept: f.dept, who, what }, fn)
   const ai = (dir: string, prompt: string, skills: string[] = []) => {
     const p = prompt + skillNote(skills, skills.length ? Object.values(allowed()).flat() : [])
     return c.coder ? c.coder(dir, p) : code(c.config(), c.dataDir, dir, p, LIMITS, skills)
   }
+  const aiAs = (f: Flow, who: string, what: string) => (dir: string, prompt: string, skills?: string[]) => as(f, who, what, () => ai(dir, prompt, skills))
+  const askAs = (f: Flow, who: string, what: string) => <T,>(prompt: string) => as(f, who, what, () => c.askJSON<T>(prompt))
   /** 設計師、測試員的 skill 在 dev.skills；工程師的在自己的任務上 */
   const roleSkills = (f: Flow, role: DevRole) => f.dev?.skills?.[role] || []
   const repoOf = (f: Flow) => c.project(f)?.repo?.full || fail('這個專案還沒有 repo')
@@ -374,7 +379,7 @@ ${f.change.brief}
     if (ch) await c.ws.reset(full, branch) // 切法同意之前沒人動工，這時候重設不會弄丟東西
     const can = allowed()
     const catalog = (['db', 'be', 'fe', 'design', 'qa'] as const).filter(r => can[r]?.length).map(r => `- ${ROLE_NAME[r]}：${can[r]!.map(s => `${s.name}（${s.description.slice(0, 120)}）`).join('；')}`).join('\n')
-    const r = await c.askJSON<{ hasUI?: boolean; slices?: unknown; skills?: { design?: unknown; qa?: unknown } }>(
+    const r = await askAs(f, 'sa', '切小功能')<{ hasUI?: boolean; slices?: unknown; skills?: { design?: unknown; qa?: unknown } }>(
 `你是「${f.dept}科」的 SA。${ch ? `專案做好之後，局長${ch.kind === 'bug' ? '回報了 bug' : '要加功能'}，PM 已經問清楚了。現在把這次要做的切成小功能，一個一個做完。` : '局長同意了你的架構，現在要把專案切成小功能，一個一個做完。'}
 
 ${context(f)}
@@ -424,7 +429,7 @@ ${catalog ? `- skill：每個任務可以指派這個角色能用的 skill（tas
     try { text = readFileSync(join(dir, 'docs/spec.md'), 'utf8') } catch { return null }
     if (!text.trim()) return null
     try {
-      const r = await c.askJSON<{ fix?: unknown; assume?: unknown }>(`你是「${f.dept}科」的規格審查員。資料庫和後端剛寫好 docs/spec.md，三個工程師等一下就要照著寫程式和測試。你只負責找規格的盲點，不寫程式。
+      const r = await askAs(f, 'sa', '審規格')<{ fix?: unknown; assume?: unknown }>(`你是「${f.dept}科」的規格審查員。資料庫和後端剛寫好 docs/spec.md，三個工程師等一下就要照著寫程式和測試。你只負責找規格的盲點，不寫程式。
 
 ${context(f)}
 ${f.dev!.slices ? `\n小功能和驗收條件：\n${slicesText(f.dev!.slices)}\n` : ''}
@@ -454,7 +459,7 @@ ${text.slice(0, 40000)}
     const mark = (st: DevTask['status'], note?: string) => { for (const t of marked) patch(id, t.id, { status: st, note }) }
     const res = await slots.run(() => mark('queued', '排隊中（同時最多 2 個 AI 在跑）'), () => {
       mark('coding', notes ? '照規格審查的意見改規格' : hasDb ? '資料庫和後端一起訂規格' : '後端訂規格')
-      return ai(dir, `你${hasDb ? '們' : ''}是「${f.dept}科」的${writers}，現在${hasDb ? '一起' : ''}訂規格，之後${hasDb ? '三個人（資料庫、後端、前端）' : '後端和前端'}會照規格，一個小功能一個小功能做。
+      return aiAs(f, 'be', '訂規格')(dir, `你${hasDb ? '們' : ''}是「${f.dept}科」的${writers}，現在${hasDb ? '一起' : ''}訂規格，之後${hasDb ? '三個人（資料庫、後端、前端）' : '後端和前端'}會照規格，一個小功能一個小功能做。
 
 ${context(f)}
 ${f.dev!.slices ? `\n小功能（照順序做）：\n${slicesText(f.dev!.slices)}\n` : ''}
@@ -495,7 +500,7 @@ ${f.change ? 'docs/spec.md 已經有了：先讀完，只更新這次改到的�
     const dir = await c.ws.worktree(full, 'design', f.dev!.branch)
     const res = await slots.run(() => patch(id, taskId, { status: 'queued', note: '排隊中' }), () => {
       patch(id, taskId, { status: 'coding', note: feedback ? '照局長的意見修改設計' : '做設計稿', startedAt: now() })
-      return withDesignRef(dir, () => ai(dir, `你是「${f.dept}科」的 UI/UX 設計師。
+      return withDesignRef(dir, () => aiAs(f, 'design', '做設計稿')(dir, `你是「${f.dept}科」的 UI/UX 設計師。
 
 ${context(f)}
 
@@ -594,7 +599,7 @@ ${rules('design')}`, roleSkills(f, 'design')))
       : `${dep}做完了，他的分支已經合進你的資料夾。現在把需要串接${dep}的部分接上，拿掉假資料和 TODO，附上測試。${role === 'fe' ? '設計稿已同意，照 docs/design/ 做畫面。' + FE_STYLE + picked : ''}`
     const res = await slots.run(() => patch(id, taskId, { status: 'queued', note: '排隊中（同時最多 2 個 AI 在跑）' }), () => {
       patch(id, taskId, { status: 'coding', note: part === 'own' ? '寫自己的部分' : `串接${dep}`, startedAt: t.startedAt || now() })
-      return ai(dir, `你是「${f.dept}科」的${ROLE_NAME[role]}工程師。
+      return aiAs(f, role, '寫程式')(dir, `你是「${f.dept}科」的${ROLE_NAME[role]}工程師。
 
 ${context(f)}
 ${scope(f)}
@@ -637,7 +642,7 @@ ${rules(role)}`, t.skills)
     for (let i = (t.tries || 0); i < MAX_CHECK; i++) {
       const res = await slots.run(() => patch(id, taskId, { status: 'queued', note: '排隊等自我檢查' }), () => {
         patch(id, taskId, { status: 'checking', note: `自我檢查（第 ${i + 1} 次）`, tries: i + 1 })
-        return ai(dir, `你是「${f.dept}科」的${ROLE_NAME[role]}工程師，工作寫完了，現在自我檢查 ${ROLE_DIR[role]}/。
+        return aiAs(f, role, '自我檢查')(dir, `你是「${f.dept}科」的${ROLE_NAME[role]}工程師，工作寫完了，現在自我檢查 ${ROLE_DIR[role]}/。
 ${scope(f)}
 1. npm run build --prefix ${ROLE_DIR[role]} 和 npm test --prefix ${ROLE_DIR[role]} 都要過。後端會自己再跑一次，沒有測試或沒過都不算完成
 2. 有沒有重複的程式、能抽成元件或函式的地方
@@ -679,7 +684,7 @@ ${rules(role)}`, t.skills)
     const drift = styleDrift(dir), slop = slopCheck(dir)
     const res = await slots.run(() => patch(id, taskId, { status: 'queued', note: '排隊等驗收' }), () => {
       patch(id, taskId, { status: 'checking', note: '驗收前端畫面' })
-      return ai(dir, `你是「${f.dept}科」的 UI/UX 設計師。前端照你的設計稿（docs/design/）做好了 web/，請只讀程式碼驗收：頁面有沒有齊、元件和流程跟設計一不一致、錯誤和空狀態有沒有做，還有有沒有照設計規範（docs/design/DESIGN.md、tokens.css）：顏色、字級、間距、圓角都用變數，同一種元件（按鈕、輸入框、卡片、提示）每頁長得一樣，RWD 照規範的斷點做（手機不會橫向捲動、按鈕夠大），遇到${WORST_CASE}，畫面會不會爆版（看程式有沒有處理截斷、換行、空狀態、分頁、數字格式）。
+      return aiAs(f, 'design', '設計驗收')(dir, `你是「${f.dept}科」的 UI/UX 設計師。前端照你的設計稿（docs/design/）做好了 web/，請只讀程式碼驗收：頁面有沒有齊、元件和流程跟設計一不一致、錯誤和空狀態有沒有做，還有有沒有照設計規範（docs/design/DESIGN.md、tokens.css）：顏色、字級、間距、圓角都用變數，同一種元件（按鈕、輸入框、卡片、提示）每頁長得一樣，RWD 照規範的斷點做（手機不會橫向捲動、按鈕夠大），遇到${WORST_CASE}，畫面會不會爆版（看程式有沒有處理截斷、換行、空狀態、分頁、數字格式）。
 ${drift.length ? `機器檢查找到寫死、沒用變數的樣式（一定要列進不一致）：\n${drift.join('\n')}\n` : ''}${slop.length ? `另一個機器檢查（impeccable）找到常見的「AI 味」樣式：\n${slop.join('\n')}\n對照設計規範判斷：規範沒有刻意這樣設計的就列進不一致；是規範選的（例如規範本來就用這個字型或顏色）就放過，在 summary 寫一句理由。\n` : ''}${scope(f)}${sliceOf(f) ? '只驗收這個小功能的畫面，後面才要做的頁面還沒有是正常的。\n' : ''}不要改任何檔案。最後一行只輸出 JSON：{"ok": true 或 false, "summary": "不一致的地方（條列在一行內）"}`, roleSkills(f, 'design'))
     })
     if (res.limit || !res.ok) return stuck(id, taskId, res, '驗收')
@@ -707,7 +712,7 @@ ${drift.length ? `機器檢查找到寫死、沒用變數的樣式（一定要�
     const f = c.get(id)!, t = task(id, taskId)!, dir = c.ws.dirOf(repoOf(f), t.role)
     const res = await slots.run(() => patch(id, taskId, { status: 'queued' }), () => {
       patch(id, taskId, { status: 'coding', note: '照意見修改' })
-      return ai(dir, `你是「${f.dept}科」的${ROLE_NAME[t.role]}工程師。照下面的意見修改：\n${hint}\n${scope(f)}\n${rules(t.role)}`, t.skills)
+      return aiAs(f, t.role, '照意見修改')(dir, `你是「${f.dept}科」的${ROLE_NAME[t.role]}工程師。照下面的意見修改：\n${hint}\n${scope(f)}\n${rules(t.role)}`, t.skills)
     })
     if (res.limit || !res.ok) return stuck(id, taskId, res, '修改')
     const q = lastJSON(res.text).ask?.trim()
@@ -774,7 +779,7 @@ ${drift.length ? `機器檢查找到寫死、沒用變數的樣式（一定要�
     const g0 = c.get(id)!; c.beat(g0, { actor: 'qa', kind: 'visit', target: 'fe' }); c.save(g0)
     const res = await slots.run(() => patch(id, taskId, { status: 'queued', note: '排隊寫測試步驟' }), () => {
       patch(id, taskId, { status: 'checking', note: '寫瀏覽器測試步驟' })
-      return ai(dir, `你是「${f.dept}科」的測試員。這個小功能已經跟其他人的程式合起來，單元測試也都過了。接下來會有人用真的瀏覽器，照使用者的角度把它點一遍。你的工作是讀程式碼，寫出給那個人照著做的測試步驟。
+      return aiAs(f, 'qa', '寫測試步驟')(dir, `你是「${f.dept}科」的測試員。這個小功能已經跟其他人的程式合起來，單元測試也都過了。接下來會有人用真的瀏覽器，照使用者的角度把它點一遍。你的工作是讀程式碼，寫出給那個人照著做的測試步驟。
 ${context(f)}
 ${scope(f)}${last ? `上一次用瀏覽器測沒過，回報是：
 ${last}
@@ -815,7 +820,7 @@ ${last}
   }
   async function qaFix(id: string, taskId: string, report: string) {
     const f = c.get(id)!, mine = current(f)
-    const pick = await c.askJSON<{ role?: string }>(`瀏覽器測試沒過，要交給誰修？
+    const pick = await askAs(f, 'qa', '判斷誰修')<{ role?: string }>(`瀏覽器測試沒過，要交給誰修？
 這個小功能的工作：
 ${mine.map(t => `- ${t.role}（${ROLE_NAME[t.role]}）：${t.title}`).join('\n')}
 測試的回報：
@@ -861,7 +866,7 @@ ${report}
     let a: { answer?: string; unsure?: boolean; why?: string } = {}
     if (asks <= MAX_ASK) {
       try {
-        a = await c.askJSON(`你是「${f.dept}科」的${who}。你交給${ROLE_NAME[t.role]}的${fresh ? '工作' : '意見'}是：
+        a = await askAs(f, giver, '回答問題')(`你是「${f.dept}科」的${who}。你交給${ROLE_NAME[t.role]}的${fresh ? '工作' : '意見'}是：
 ${given.slice(0, 6000)}
 
 ${ROLE_NAME[t.role]}看不懂，回來問你：

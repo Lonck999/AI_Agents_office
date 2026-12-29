@@ -1,6 +1,7 @@
 // 科長：每個科室綁幾個 repo，定時看新的 PR → 用使用者的 AI 做 Code Review → 寫報告給局長
 //   有問題：在 GitHub PR 留 review（逐行）；完全沒問題而且沒衝突、CI 過、不是草稿：請求合併
 //   局長同意後才用 merge commit 合併，保留分支並改名「(已合併)原名」，PR 說明有寫步驟的話把步驟標完成
+import { asUser } from './usage.ts'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -204,10 +205,10 @@ export function createChief(d: ChiefDeps) {
     const spec = await specOf(repo, pr.headRefOid)
     const { extra, context } = await reviewContext(repo, pr, diff)
     const opts = { timeout: 600000, maxTokens: 4096 }
-    const [text, secText] = await Promise.all([
+    const [text, secText] = await asUser({ repo, dept, who: 'chief', what: 'Code Review' }, () => Promise.all([
       sample(d.config(), reviewPrompt(dept, repo, pr, diff, truncated, spec, skipped, extra), undefined, opts),
       sample(d.config(), securityPrompt(dept, repo, pr, diff, truncated, skipped, extra), undefined, opts).catch(() => ''), // 資安這一路失敗不擋一般審查
-    ])
+    ]))
     let sec: ReturnType<typeof parseReview> | null = null
     try { sec = secText ? parseReview(secText) : null } catch { sec = null }
     const v = mergeVerdicts(parseReview(text), sec)
@@ -336,13 +337,13 @@ export function createChief(d: ChiefDeps) {
     const git = (args: string[]) => run('git', args, { cwd: dir, timeout: 300000 })
     try {
       const label = ISSUE_KINDS[kind] || kind
-      const text = await sample(d.config(), `你是「${p.dept}科」的科長。你在 ${repo} 的 ${p.prs.length} 個 PR（${p.prs.map(n => '#' + n).join('、')}）都提到「${label}」這類問題：
+      const text = await asUser({ repo, dept: p.dept, who: 'chief', what: '寫規則' }, () => sample(d.config(), `你是「${p.dept}科」的科長。你在 ${repo} 的 ${p.prs.length} 個 PR（${p.prs.map(n => '#' + n).join('、')}）都提到「${label}」這類問題：
 ${p.samples.map(x => `- #${x.pr}：${x.body}`).join('\n')}
 ${hint ? `局長的提示：${hint}\n` : ''}
 請把它整理成這個專案以後寫程式要遵守的規則，給工程師和下次審查用。
 - 1～3 條，每條一句話，講清楚「要怎麼做」，不要只寫某個 PR 的細節
 - 可以用 lint、型別或測試自動擋的，在 lint 欄寫建議怎麼擋；不行就留空
-用台灣繁體中文。只回 JSON：{"rules": ["規則"], "lint": "建議怎麼自動擋，或空字串"}`, undefined, { timeout: 300000, maxTokens: 1500 })
+用台灣繁體中文。只回 JSON：{"rules": ["規則"], "lint": "建議怎麼自動擋，或空字串"}`, undefined, { timeout: 300000, maxTokens: 1500 }))
       const s0 = text.indexOf('{'), e0 = text.lastIndexOf('}')
       let j: any = null
       try { j = JSON.parse(text.slice(s0, e0 + 1)) } catch { fail('AI 寫的規則不是約定的格式') }
