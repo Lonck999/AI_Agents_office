@@ -148,8 +148,10 @@ export function itemsOf(flows: Flow[], reports: ChiefReport[], a: Actions, patte
 }
 
 // ---------- 送通知、收指令 ----------
-interface State { next: number; /** 在等局長的事 → 編號 */ nums: Record<string, number>; /** 通知過的 */ seen: string[]; /** 副局長摘要送到哪個時間點 */ digestAt?: string }
+interface State { next: number; /** 在等局長的事 → 編號 */ nums: Record<string, number>; /** 通知過的 */ seen: string[]; /** 副局長代理中，先不傳給局長的事 → 從什麼時候開始等 */ held?: Record<string, string>; /** 副局長摘要送到哪個時間點 */ digestAt?: string }
 
+/** 副局長代理時，要決定的事先留給巡邏的 Claude（/api/remote 的 list 看得到、有編號），超過這麼久沒人處理才傳給局長 */
+export const HOLD_MS = 30 * 60_000
 /** 每晚幾點送副局長摘要（本地時間） */
 export const DIGEST_AT = { h: 21, m: 30 }
 /** 副局長從 since 之後做了什麼；沒有就回 null */
@@ -179,6 +181,9 @@ export interface TgDeps {
   api: Api; user: number; file: string
   flows(): Flow[]; reports(): ChiefReport[]; patterns?(): ChiefPattern[]
   act: Actions
+  /** 副局長正在代理 */
+  deputy?(): boolean
+  now?(): number
   log?(s: string): void
 }
 const LIMIT = 4000
@@ -205,14 +210,20 @@ export function createTelegram(d: TgDeps) {
   }
   async function once() {
     const list = items(), keys = new Set(list.map(x => x.key))
+    const now = d.now?.() ?? Date.now(), held = st.held ||= {}
     for (const k of Object.keys(st.nums)) if (!keys.has(k)) delete st.nums[k]
+    for (const k of Object.keys(held)) if (!st.nums[k]) delete held[k]
     st.seen = st.seen.filter(k => keys.has(k))
     for (const x of list) {
-      if (x.info ? st.seen.includes(x.key) : st.nums[x.key]) continue
+      if (x.info ? st.seen.includes(x.key) : st.nums[x.key] && !held[x.key]) continue
       if (!items().some(y => y.key === x.key)) continue // 前面幾則在送的時候已經處理掉了
-      const n = x.info ? 0 : st.next++
+      if (!x.info && d.deputy?.()) {
+        if (!held[x.key]) { st.nums[x.key] = st.next++; held[x.key] = new Date(now).toISOString(); save() }
+        if (now - Date.parse(held[x.key]) < HOLD_MS) continue
+      }
+      const n = x.info ? 0 : st.nums[x.key] || st.next++
       await send(x.info ? x.text : full(x, n))
-      if (x.info) st.seen.push(x.key); else st.nums[x.key] = n
+      if (x.info) st.seen.push(x.key); else { st.nums[x.key] = n; delete held[x.key] }
       save()
       if (x.doc) try { const doc = x.doc(); if (doc) await d.api('sendDocument', { chat_id: d.user, caption: `#${n} 的設計稿，用瀏覽器打開就能點` }, doc) } catch (e) { log('設計稿沒送出去：' + (e as Error).message) }
     }
@@ -237,7 +248,7 @@ export function createTelegram(d: TgDeps) {
     const x = find(target)
     if (b.cmd === 'say' && !text) fail('要寫內容')
     const r = b.cmd === 'ok' ? (x.onOk || fail(`#${target} 是問題，要寫回答`))() : (x.onReply || fail(`#${target} 只能同意，不能寫意見`))(text)
-    delete st.nums[x.key]; save() // 馬上忘掉：同一件事又冒出來（例如再試一次又失敗、合併沒成功）才會用新編號再通知
+    delete st.nums[x.key]; delete st.held?.[x.key]; save() // 馬上忘掉：同一件事又冒出來（例如再試一次又失敗、合併沒成功）才會用新編號再通知
     try { return await r || `#${target} 收到。` } finally { void sync() }
   }
   function status() {
