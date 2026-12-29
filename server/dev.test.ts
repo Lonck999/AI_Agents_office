@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import type { Beat, ChiefReport, Flow, FlowCard, Project } from '../src/domain/types.ts'
+import type { Beat, ChiefReport, Flow, FlowCard, Project, QaPlan } from '../src/domain/types.ts'
 import type { CodeResult } from './coder.ts'
 import { createDev, createSlots, firstN, slopCheck, styleDrift, keepFirst, lastJSON, normalizeSlices, sliceEstimate, parsePlan, qaPassed, ROLE_DIR, slicesText, splitIssues } from './dev.ts'
 import { createWorkspace } from './workspace.ts'
@@ -289,6 +289,10 @@ describe('第 2 階段整段（假的 AI、本機 git）', () => {
     const plan = (o: object) => parsePlan('說明\n' + JSON.stringify({ start: [{ dir: 'web', script: 'dev', port: 5173 }], url: 'http://localhost:5173/', steps: [{ do: '按', expect: '看到' }], ...o }), 'abc')
     expect(plan({})).toMatchObject({ start: [{ dir: 'web', script: 'dev', port: 5173 }], sha: 'abc' })
     expect(plan({ start: [{ dir: './web/', script: 'dev' }] })).toMatchObject({ start: [{ dir: 'web', script: 'dev' }] })
+    const noPort = plan({ start: [{ dir: 'server', script: 'db:seed', port: null }, { dir: 'web', script: 'dev', port: 5173 }] }) as QaPlan
+    expect(noPort.start).toEqual([{ dir: 'server', script: 'db:seed' }, { dir: 'web', script: 'dev', port: 5173 }]) // port: null 當成沒寫
+    expect(plan({ start: [{ dir: 'web', script: 'dev', port: 80 }] })).toContain('port 不合格式')
+    expect(plan({ start: [{ dir: 'web', script: 'dev', port: '5173' }] })).toContain('port 不合格式')
     expect(plan({ start: [{ dir: '../x', script: 'dev' }] })).toContain('資料夾不合格式')
     expect(plan({ start: [{ dir: '/etc', script: 'dev' }] })).toContain('資料夾不合格式')
     expect(plan({ start: [{ dir: '.git', script: 'dev' }] })).toContain('資料夾不合格式')
