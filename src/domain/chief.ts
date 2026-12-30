@@ -17,14 +17,23 @@ export function parseStepRef(body: string | undefined | null) {
 /** 從 diff 找出每個檔案「新版本」可以留言的行號（新增行和前後文） */
 /** 自動產生的檔案（lock 檔、打包結果）：審 PR 不用看，留著只會把 diff 撐爆被截斷 */
 export const GENERATED = /(^|\/)(package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?)$|(^|\/)(dist|build|coverage)\/|\.min\.(js|css)$|\.map$/
-/** 把 diff 裡自動產生的檔案拿掉，回傳剩下的 diff 和略過了哪些檔案 */
+// 美術交件的產出：SVG 圖、docs/design/ 的預覽頁和動作表（由 docs/design/tools 產生，設計師驗收過）
+const ART = /\.svg$|(^|\/)docs\/design\/(index\.html|motion\.json)$/
+// SVG 也能夾帶程式：有這些就照樣送審
+const ACTIVE_SVG = /<script|<foreignObject|javascript:|\son[a-z]+\s*=/i
+/** 把 diff 裡自動產生的檔案和美術圖拿掉，回傳剩下的 diff 和略過了哪些檔案；圖很多，同資料夾的合成一項 */
 export function skipGenerated(diff: string): { diff: string; skipped: string[] } {
-  const parts = diff.split(/^(?=diff --git )/m), skipped: string[] = []
+  const parts = diff.split(/^(?=diff --git )/m), skipped: string[] = [], art = new Map<string, number>()
   const kept = parts.filter(p => {
     const m = /^diff --git a\/(\S+) b\/(\S+)/.exec(p)
     if (m && GENERATED.test(m[2])) { skipped.push(m[2]); return false }
+    if (m && ART.test(m[2]) && !(m[2].endsWith('.svg') && ACTIVE_SVG.test(p))) {
+      if (m[2].endsWith('.svg')) { const dir = m[2].slice(0, m[2].lastIndexOf('/') + 1); art.set(dir, (art.get(dir) || 0) + 1) } else skipped.push(m[2])
+      return false
+    }
     return true
   })
+  for (const [dir, n] of art) skipped.push(`${dir}*.svg（${n} 張圖）`)
   return { diff: kept.join(''), skipped }
 }
 

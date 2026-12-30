@@ -14,7 +14,7 @@ import { todayStr, urgencyGrade } from '../src/domain/rules.ts'
 import type { ChiefIssue, ChiefPattern, ChiefReport, ChiefReportsDoc, ChiefReposDoc, Project } from '../src/domain/types.ts'
 
 export const CHIEF_EVERY = 60 * 60e3 // 每小時檢查一次
-const MAX_DIFF = 250_000 // 超過就只看前面，而且不請求合併（約 6 萬 token；測試待辦清單第一版扣掉 lock 檔約 16.6 萬字）
+const MAX_DIFF = 450_000 // 超過就只看前面，而且不請求合併（測試待辦清單第一版約 16.6 萬字；打史萊姆第一版扣掉 lock 檔和美術圖約 40 萬字）
 const MAX_SPEC = 40_000
 const MAX_RULES = 20_000 // 規則檔加起來
 const MAX_RELATED = 24_000 // diff 以外的相關程式碼
@@ -58,7 +58,7 @@ ${truncated ? 'diff 太長被截斷了：看不到的部分不要開成 issue。
 repo：${repo}
 PR #${pr.number}：${pr.title}
 ${extra.related ? `\n相關程式碼（diff 以外用到被改名稱的地方）：\n${extra.related}\n` : ''}
-${skipped.length ? `自動產生的檔案沒附上：${skipped.join('、')}\n` : ''}diff：
+${skipped.length ? `自動產生的檔案和美術圖沒附上：${skipped.join('、')}\n` : ''}diff：
 ${diff}`
 }
 
@@ -95,8 +95,33 @@ PR 說明：
 ${(pr.body || '（沒有寫）').slice(0, 8000)}
 ${spec ? `\n規格 docs/spec.md${spec.length > MAX_SPEC ? `（太長，只附前 ${MAX_SPEC} 個字元）` : ''}：\n${spec.slice(0, MAX_SPEC)}\n` : ''}
 ${rulesText ? `\n專案規則：\n${rulesText}\n` : ''}${extra.related ? `\n相關程式碼（diff 以外用到被改名稱的地方，git grep 的結果，前後各 2 行）：\n${extra.related}\n` : ''}
-${skipped.length ? `自動產生的檔案沒附上、也不用審：${skipped.join('、')}\n` : ''}diff${truncated ? `（太長，只附前 ${MAX_DIFF} 個字元）` : ''}：
+${skipped.length ? `自動產生的檔案和美術圖沒附上、也不用審：${skipped.join('、')}\n` : ''}diff${truncated ? `（太長，只附前 ${MAX_DIFF} 個字元）` : ''}：
 ${diff}`
+}
+
+/** GitHub 不給整份 diff 的 PR（超過 300 個檔案或 2 萬行） */
+export const diffTooLarge = (msg: string) => /too_large|diff exceeded the maximum/i.test(msg)
+
+/** GitHub 不給時，自己抓下來算：跟 GitHub 一樣從分岔點比（三個點）。dir 要已經有 origin 的完整歷史 */
+export async function localDiff(dir: string, number: number, base: string): Promise<string> {
+  const git = async (args: string[]) => {
+    const r = await run('git', args, { cwd: dir, timeout: 300000 })
+    return r.ok ? r.out : fail(`git ${args[0]} 失敗：` + (r.err || r.out).trim().slice(0, 300))
+  }
+  await git(['fetch', '--quiet', 'origin', `pull/${number}/head`])
+  return git(['diff', '--no-color', '--no-ext-diff', '--src-prefix=a/', '--dst-prefix=b/', `origin/${base}...FETCH_HEAD`])
+}
+
+/** PR 的整份 diff */
+async function prDiff(repo: string, pr: Pick<PR, 'number' | 'baseRefName'>): Promise<string> {
+  try { return await gh(['pr', 'diff', String(pr.number), '--repo', repo], undefined, 120000) } catch (e) {
+    if (!diffTooLarge((e as Error).message)) throw e
+    const dir = mkdtempSync(join(tmpdir(), 'office-chief-diff-'))
+    try {
+      await gh(['repo', 'clone', repo, dir, '--', '--quiet'], undefined, 300000)
+      return await localDiff(dir, pr.number, pr.baseRefName)
+    } finally { rmSync(dir, { recursive: true, force: true }) }
+  }
 }
 
 /** diff 以外的上下文：把 PR 那一版淺層 clone 下來，讀規則檔、用 git grep 找被改名稱的其他用法。拿不到就照只有 diff 審 */
@@ -200,7 +225,7 @@ export function createChief(d: ChiefDeps) {
 
   /** 叫 AI 看 PR，回傳結論；有問題就在 GitHub 留 review */
   async function review(dept: string, repo: string, pr: PR) {
-    const raw = await gh(['pr', 'diff', String(pr.number), '--repo', repo], undefined, 120000)
+    const raw = await prDiff(repo, pr)
     let { diff, skipped } = skipGenerated(raw)
     const truncated = diff.length > MAX_DIFF
     if (truncated) diff = diff.slice(0, MAX_DIFF)
