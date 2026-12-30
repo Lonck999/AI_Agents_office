@@ -235,7 +235,7 @@ export function normalizeSlices(raw: unknown, hasUI: boolean, allowed: Partial<R
   const tasks: DevTask[] = []
   const all = list.map((x, i): DevSlice => {
     const id = rid(), title = text(x.title, 40) || `小功能 ${i + 1}`
-    const accept = (Array.isArray(x.accept) ? x.accept : []).map(a => text(a, 200)).filter(Boolean).slice(0, 8)
+    const accept = (Array.isArray(x.accept) ? x.accept : []).map(a => text(a, 200)).filter(Boolean).slice(0, 20)
     if (!accept.length) fail(`小功能「${title}」沒有驗收條件`)
     const given = (Array.isArray(x.tasks) ? x.tasks : []) as ({ role?: unknown; title?: unknown; detail?: unknown; skills?: unknown } | null)[]
     const roles = floorOf(dept).coders.filter(role => given.some(t => t?.role === role))
@@ -835,7 +835,7 @@ ${last}
 4. 正常的流程之外也要測：必填沒填就送出、輸入不合規定的值、沒有資料時的畫面、重新整理後資料還在不在（有存資料的話）。有畫面的話加 1～2 步輸入極端資料（例如 40 字的名稱、1,234,567 這種大數字、emoji），看畫面不會爆版、文字有截斷或換行。
 5. 只用畫面上看得到的字描述（按鈕文字、標題、提示文字），不要寫程式裡的變數、class 或 id。看程式確認那些字真的會出現在畫面上，不確定的就不要寫。
 6. 有畫面的話，最後加 1～2 步用手機寬度（把瀏覽器寬度調成 375px）看主要畫面：不會橫向捲動、字讀得到、按鈕按得到。
-7. 只測這個小功能和它會影響到的地方，最多 20 步。
+7. 只測這個小功能和它會影響到的地方，最多 ${P ? 28 : 20} 步。
 ${P ? P.qaExtra + '\n' : ''}不要改任何檔案，也不要裝套件。回覆用台灣繁體中文。最後一行只輸出 JSON（寫在同一行）：{"start": [{"dir": "server", "script": "dev", "port": 3000}, {"dir": "web", "script": "dev", "port": 5173}], "url": "http://localhost:5173/", "steps": [{"do": "做什麼", "expect": "應該看到什麼"}]}`, roleSkills(f, 'qa'))
     })
     if (res.limit || !res.ok) return stuck(id, taskId, res, '寫測試步驟')
