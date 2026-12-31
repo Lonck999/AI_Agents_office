@@ -6,7 +6,7 @@
 import { homedir, tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import type { Config } from './config.ts'
-import { appendFileSync, copyFileSync, mkdirSync } from 'node:fs'
+import { appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync } from 'node:fs'
 import { claudeStreamDone, lastStreamResult, run } from './run.ts'
 import { skillPlugin } from './skills.ts'
 import { claudePartial, claudeUse, report } from './usage.ts'
@@ -29,6 +29,28 @@ export function godotScript(to = join(tmpdir(), 'office-godot')): string {
   return file
 }
 export const godotCommand = () => `sh ${join(tmpdir(), 'office-godot', 'godot-test.sh')}`
+
+/** 工程師用的無頭瀏覽器（browser.mjs）：跟 Godot 一樣複製到暫存資料夾，連同 playwright-core；資料夾名稱帶版本，升級就換新的一份 */
+const PLAYWRIGHT = join(import.meta.dirname, '..', 'node_modules', 'playwright-core')
+const browserDir = () => {
+  let v = 'none'
+  try { v = JSON.parse(readFileSync(join(PLAYWRIGHT, 'package.json'), 'utf8')).version } catch { /* 還沒 npm install */ }
+  return join(tmpdir(), `office-browser-${v}`)
+}
+export function browserScript(to = browserDir()): string {
+  const lib = join(to, 'node_modules', 'playwright-core')
+  mkdirSync(join(to, 'node_modules'), { recursive: true })
+  if (!existsSync(lib) && existsSync(PLAYWRIGHT)) { // 先複製到旁邊再改名：同時有兩個人開工，也不會用到複製一半的
+    const part = mkdtempSync(join(to, 'part-'))
+    cpSync(PLAYWRIGHT, join(part, 'p'), { recursive: true })
+    try { renameSync(join(part, 'p'), lib) } catch (e) { if (!existsSync(lib)) throw e }
+    rmSync(part, { recursive: true, force: true })
+  }
+  const file = join(to, 'browser.mjs')
+  copyFileSync(join(import.meta.dirname, 'browser.mjs'), file)
+  return file
+}
+export const browserCommand = () => `node ${join(browserDir(), 'browser.mjs')}`
 
 /** 沙盒裡的指令讀不到的地方：帳號憑證、AI 登入、這個 app 的私人資料 */
 export function denyRead(dataDir: string): string[] {
@@ -59,7 +81,7 @@ export function claudeArgs(dataDir: string, turns = LIMITS.turns, skillArgs: str
     '-p', '--restricted', '--strict-mcp-config', '--no-session-persistence', ...skillArgs,
     '--settings', JSON.stringify(sandboxSettings(dataDir)),
     '--tools', ['Read', 'Edit', 'Write', 'Glob', 'Grep', 'Bash', ...skill].join(','),
-    '--allowedTools', 'Read', 'Edit', 'Write', 'Glob', 'Grep', ...skill, ...BASH_ALLOW, `Bash(${godotCommand()}:*)`,
+    '--allowedTools', 'Read', 'Edit', 'Write', 'Glob', 'Grep', ...skill, ...BASH_ALLOW, `Bash(${godotCommand()}:*)`, `Bash(${browserCommand()}:*)`,
     '--disallowedTools', 'WebFetch', 'WebSearch', 'Bash(git push:*)', 'Bash(git commit:*)', 'Bash(git merge:*)', 'Bash(curl:*)', 'Bash(rm:*)',
     '--permission-mode', 'dontAsk', '--permission-prompts', 'none',
     '--max-turns', String(turns), '--output-format', 'stream-json', '--verbose',
@@ -84,6 +106,7 @@ export async function code(cfg: Config, dataDir: string, dir: string, prompt: st
   const note = (s: string) => { try { appendFileSync(log, s) } catch { /* 同上 */ } }
   // npm 的快取放暫存資料夾（沙盒裡寫不進 ~/.npm）
   godotScript()
+  try { browserScript() } catch (e) { note(`瀏覽器工具沒準備好：${(e as Error).message}\n`) } // 沒有瀏覽器還是能寫程式
   const plug = skillPlugin(skills)
   const r = await run('claude', claudeArgs(dataDir, lim.turns, plug.args), {
     timeout: lim.minutes * 60e3, cwd: dir, input: prompt, doneWhen: claudeStreamDone,

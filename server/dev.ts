@@ -7,7 +7,7 @@
 //   - 自我檢查最多 3 次，還不過就到交流區問局長；過不過看後端自己跑的測試（verify.ts），不看 AI 回報的
 //   - commit、merge 由後端做；push 和開 PR 前要局長同意
 //   - 有畫面的小功能合起來、測試過了之後，測試員照驗收條件寫瀏覽器測試步驟；遙控用的 Claude Code 照著點，結果交回來
-//     （AI 辦公室的沙盒裡開不了瀏覽器，所以瀏覽器那一步不在這裡跑）；沒過就交給負責的人修，最多 3 輪
+//     （工程師自己有無頭瀏覽器可以先看畫面，但沒有顯示卡、速度不準，正式的瀏覽器測試還是在外面用真的 Chrome 跑）；沒過就交給負責的人修，最多 3 輪
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { spawnSync } from 'node:child_process'
 import { cpSync, existsSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs'
@@ -16,7 +16,7 @@ import { designChoices } from '../src/domain/flow.ts'
 import { floorOf, roleName } from '../src/domain/floors.ts'
 import type { Beat, ChiefIssue, ChiefReport, DevRole, DevSlice, DevTask, Flow, FlowCard, FlowRole, Project, QaPlan } from '../src/domain/types.ts'
 import type { Config } from './config.ts'
-import { code, godotCommand, LIMITS, type CodeResult } from './coder.ts'
+import { browserCommand, code, godotCommand, LIMITS, type CodeResult } from './coder.ts'
 import { PROMPTS } from './floor-prompts.ts'
 import { allowedByRole, listSkills, pickSkills, skillNote, type SkillInfo } from './skills.ts'
 import { allowsTestChange, testsLoosened, trespass } from './guard.ts'
@@ -129,6 +129,13 @@ export function qaCardText(title: string, full: string, branch: string, plan: Qa
 }
 /** 回覆是不是「通過」 */
 export const qaPassed = (text: string) => /^\s*(全部)?(通過|pass(ed)?)/i.test(text) && !/沒過|不通過|失敗/.test(text)
+
+/** 前端自己開瀏覽器看畫面（2026-12-31 局長同意）；Godot 專案沒有網頁，用不到 */
+const BROWSER_RULES = (dir: string) => `- 網頁做完要自己用瀏覽器看過（Godot 專案不用）：先 npm run build --prefix ${dir}，寫步驟檔 .office-shots/steps.mjs，再跑 ${browserCommand()} ${dir}/dist .office-shots/steps.mjs 1280x720（最後是畫面大小，手機用 375x812 或 844x390；Bash 的 timeout 設 300000）。截圖在 .office-shots/，用 Read 打開看，有問題就改到好。
+  步驟檔的寫法：export default async ({ page, shot, log }) => { await page.click('text=開始'); await shot('開始後') }，page 是 Playwright 的 page。那是打包版，開發版才有的除錯變數不在裡面。
+  這個瀏覽器只開得到打包好的檔案：沒有外網、沒有後端（要看有資料的畫面，就在步驟裡用 page.route 給假資料再 page.reload()）。3D 是軟體畫的，每秒只有幾格，載入和轉場要多等（等畫面上的字出現或消失，不要只等固定秒數），不能拿來量效能；要量效能、要真手機的，在回報寫「待測試員補測」，不用停下來問。
+  跑出「沒有無頭瀏覽器」或打不開就跳過，在回報寫一句，不要自己裝。
+`
 
 /** 設計規範（2026-12-28）：先定主題和規則再畫畫面，整個專案才統一 */
 const DESIGN_SYSTEM_NEW = `0. 先查 design-ref/ui-ux-pro-max/ 的設計資料庫（用 Grep，說明見 SOURCE.md）：products.csv 找最像的產品類型 → ui-reasoning.csv 看這類產品的決策規則和反模式 → styles.csv、colors.csv、typography.csv 挑風格、配色、字體氣質。查到的是起點，要照需求調整；DESIGN.md 最後寫一節「## 參考」，寫查了哪幾列、採用和沒採用什麼
@@ -371,7 +378,7 @@ ${f.change.brief}
 - 你能用的指令只有：npm install／ci／test／run build／run test／run lint、npx vitest、npx tsc、git status／diff／log，要刪檔用 git rm（不能用 rm）。網路只通 npm。不能用 cd，要在子資料夾跑就用 --prefix，例如 npm test --prefix ${dir}。
 - 你只負責 ${dir}/ 這個資料夾（docs/ 可以加說明）。不要改別人的資料夾，後端會還原；缺東西就在回報裡寫出來。
 - 不要為了通過而刪測試、減少檢查或加 skip／only，後端會比對數量，變少就退回。
-${P ? `- Godot 專案跑測試只能用這個指令：${godotCommand()} ${dir}（不能直接叫 godot）\n${P.codeRules}\n` : ''}- 規格在 docs/spec.md，一定要照規格做；設計稿在 docs/design/（有的話）。
+${P ? `- Godot 專案跑測試只能用這個指令：${godotCommand()} ${dir}（不能直接叫 godot）\n${P.codeRules}\n` : ''}${role === 'fe' ? BROWSER_RULES(dir) : ''}- 規格在 docs/spec.md，一定要照規格做；設計稿在 docs/design/（有的話）。
 - 專案有 docs/review-rules.md（科長整理的審查規則）就先讀，照著做。
 - 工作或意見不清楚、互相矛盾（例如跟規格、設計稿或另一份指示對不起來），或不是改你資料夾的檔案能做到的（例如要你提供別的東西），不要硬做、不要猜，馬上停下來問給你工作的人：最後一行改成只輸出 {"ask": "你的問題：哪裡不清楚、哪兩處矛盾、你打算怎麼做"}。
 - 回覆用台灣繁體中文。最後一行只輸出 JSON：{"tests": "pass" 或 "fail" 或 "none", "summary": "一句話說你做了什麼"}`

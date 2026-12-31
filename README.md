@@ -59,6 +59,8 @@ npm run dev                         # 開 http://localhost:5173
 
 測試由後端自己跑（`server/verify.ts`），不採信 AI 回報的結果，沒有測試就不放行。測試是 AI 寫的程式，所以關在 [sandbox-runtime](https://github.com/anthropics/sandbox-runtime) 沙盒裡跑；沙盒開不起來就停下來，不會直接跑。第一次用先跑 `npm run check:sandbox` 確認這台電腦能用。
 
+前端工程師可以自己開無頭瀏覽器看畫面（`server/browser.mjs`）：讀打包好的資料夾、照步驟檔點擊和截圖，不開連接埠、沒有外網。要先裝好 Playwright 的瀏覽器（`npx playwright install chromium-headless-shell`），沒裝就跳過這一步。
+
 目前只有「工作」科有團隊。
 
 ### 科長（Code Review＋合併 PR）

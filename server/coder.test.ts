@@ -1,9 +1,9 @@
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { BASH_ALLOW, claudeArgs, sandboxSettings } from './coder.ts'
+import { BASH_ALLOW, browserCommand, browserScript, claudeArgs, sandboxSettings } from './coder.ts'
 import { createWorkspace } from './workspace.ts'
 
 describe('寫程式的 AI 沙盒', () => {
@@ -26,6 +26,25 @@ describe('寫程式的 AI 沙盒', () => {
     expect(s.network.allowedDomains).toEqual(['registry.npmjs.org'])
     expect(s.filesystem.denyRead).toEqual(expect.arrayContaining(['/x/data/config.json', '/x/data/users', join(homedir(), '.ssh'), join(homedir(), '.config/gh')]))
     expect(JSON.parse(args[args.indexOf('--settings') + 1])).toEqual(sandboxSettings('/x/data'))
+  })
+})
+
+describe('工程師的無頭瀏覽器（2026-12-31）', () => {
+  it('只放行這一支指令，沙盒沒有因此放寬', () => {
+    const args = claudeArgs('/x/data')
+    expect(args).toContain(`Bash(${browserCommand()}:*)`)
+    expect(args).not.toContain('Bash(node:*)')
+    expect(sandboxSettings('/x/data').sandbox.network).toEqual({ allowedDomains: ['registry.npmjs.org'] }) // 沒開本機連接埠，連不到這個 app 的後台
+  })
+  it('複製出去的那份自己就能跑；參數不對會說清楚', () => {
+    const d = mkdtempSync(join(tmpdir(), 'office-br-')), file = browserScript(join(d, 'b'))
+    browserScript(join(d, 'b')) // 再準備一次不會壞
+    const go = (...a: string[]) => spawnSync(process.execPath, [file, ...a], { encoding: 'utf8', cwd: d, env: { ...process.env, OFFICE_BROWSERS: join(d, 'none') } })
+    expect(go().stderr).toContain('用法')
+    expect(go(d, 'x.mjs').stderr).toContain('沒有 index.html')
+    writeFileSync(join(d, 'index.html'), 'hi'); writeFileSync(join(d, 's.mjs'), 'export default () => {}')
+    expect(go(d, 's.mjs', '10x10').stderr).toContain('大小不合格式')
+    const r = go(d, 's.mjs'); expect(r.status).toBe(3); expect(r.stderr).toContain('沒有無頭瀏覽器')
   })
 })
 
