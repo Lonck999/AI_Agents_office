@@ -19,6 +19,7 @@ import type { Config } from './config.ts'
 import { code, godotCommand, LIMITS, type CodeResult } from './coder.ts'
 import { PROMPTS } from './floor-prompts.ts'
 import { allowedByRole, listSkills, pickSkills, skillNote, type SkillInfo } from './skills.ts'
+import { allowsTestChange, testsLoosened, trespass } from './guard.ts'
 import { run } from './run.ts'
 import { asUser } from './usage.ts'
 import { createVerify, type Verify } from './verify.ts'
@@ -368,7 +369,8 @@ ${f.change.brief}
     return `工作規則：
 - 你在一個 git worktree 裡（目前目錄）。不要 commit、不要 push，後端會幫你 commit。
 - 你能用的指令只有：npm install／ci／test／run build／run test／run lint、npx vitest、npx tsc、git status／diff／log，要刪檔用 git rm（不能用 rm）。網路只通 npm。不能用 cd，要在子資料夾跑就用 --prefix，例如 npm test --prefix ${dir}。
-- 你只負責 ${dir}/ 這個資料夾（docs/ 可以加說明）。不要改別人的資料夾，缺東西就在回報裡寫出來。
+- 你只負責 ${dir}/ 這個資料夾（docs/ 可以加說明）。不要改別人的資料夾，後端會還原；缺東西就在回報裡寫出來。
+- 不要為了通過而刪測試、減少檢查或加 skip／only，後端會比對數量，變少就退回。
 ${P ? `- Godot 專案跑測試只能用這個指令：${godotCommand()} ${dir}（不能直接叫 godot）\n${P.codeRules}\n` : ''}- 規格在 docs/spec.md，一定要照規格做；設計稿在 docs/design/（有的話）。
 - 專案有 docs/review-rules.md（科長整理的審查規則）就先讀，照著做。
 - 工作或意見不清楚、互相矛盾（例如跟規格、設計稿或另一份指示對不起來），或不是改你資料夾的檔案能做到的（例如要你提供別的東西），不要硬做、不要猜，馬上停下來問給你工作的人：最後一行改成只輸出 {"ask": "你的問題：哪裡不清楚、哪兩處矛盾、你打算怎麼做"}。
@@ -601,6 +603,23 @@ ${rules(f, 'design')}`, roleSkills(f, 'design')))
     return t.role !== 'fe' || f.dev!.design === 'approved'
   }
 
+  /** 工程師的東西 commit 前先擋：動到別人資料夾的還原，並記下來告訴他 */
+  async function commitOwn(id: string, taskId: string, dir: string, msg: string) {
+    const f = c.get(id)!, t = task(id, taskId)!
+    const bad = trespass(await c.ws.pending(dir), t.role, floorOf(f.dept).dirs, f.dev!.tasks.map(x => x.role))
+    if (bad.length) {
+      await c.ws.undo(dir, bad)
+      patch(id, taskId, { undone: `你改到別人的資料夾，後端已經還原（${bad.slice(0, 10).join('、')}${bad.length > 10 ? ` 等 ${bad.length} 個檔案` : ''}）。只改 ${dirOf(f, t.role)}/ 就能做完的話，改你自己這邊；做不到就照規則用 ask 問，不要再改那些檔案。` })
+    }
+    return { sha: await c.ws.commit(dir, f.dept || '', nm(f, t.role), msg), undone: bad.length > 0 }
+  }
+  /** 拿出要告訴他的還原紀錄（只講一次） */
+  function takeUndone(id: string, taskId: string) {
+    const u = task(id, taskId)?.undone || ''
+    if (u) patch(id, taskId, { undone: undefined })
+    return u
+  }
+
   // ---------- 寫程式：先做自己的部分，要串接就等，最後自我檢查 ----------
   async function work(id: string, taskId: string, part: 'own' | 'join', hint = ''): Promise<unknown> {
     const f = c.get(id)!, full = repoOf(f), t = task(id, taskId)!, role = t.role
@@ -619,6 +638,7 @@ ${rules(f, 'design')}`, roleSkills(f, 'design')))
     const what = P && part === 'join' ? P.join + picked : P && !split ? P.full + picked : P ? designNote.trim() : part === 'own'
       ? (split ? `這次先做「不需要${dep}」的部分（${dep}還在做）；需要串接${dep}的地方先留介面或假資料，標 TODO。${designNote}` : `把這件工作完整做完，附上測試。${role === 'fe' && taskOf(f, 'design') ? '照 docs/design/ 做畫面。' + FE_STYLE + picked : ''}`)
       : `${dep}做完了，他的分支已經合進你的資料夾。現在把需要串接${dep}的部分接上，拿掉假資料和 TODO，附上測試。${role === 'fe' ? '設計稿已同意，照 docs/design/ 做畫面。' + FE_STYLE + picked : ''}`
+    const undone = takeUndone(id, taskId)
     const res = await slots.run(() => patch(id, taskId, { status: 'queued', note: '排隊中（同時最多 2 個 AI 在跑）' }), () => {
       patch(id, taskId, { status: 'coding', note: part === 'own' ? '寫自己的部分' : `串接${dep}`, startedAt: t.startedAt || now() })
       return aiAs(f, role, '寫程式')(dir, `你是「${f.dept}科」的${nm(f, role)}工程師。
@@ -628,13 +648,13 @@ ${scope(f)}
 你的工作：${t.title}\n${t.detail}
 
 這次要做的：${what}
-${f.change?.kind === 'bug' ? BUG_RULES : ''}${hint ? `\n局長給的提示：${hint}\n` : ''}
+${f.change?.kind === 'bug' ? BUG_RULES : ''}${hint ? `\n局長給的提示：${hint}\n` : ''}${undone ? `\n${undone}\n` : ''}
 ${rules(f, role)}`, t.skills)
     })
     if (res.limit || !res.ok) return stuck(id, taskId, res, part === 'own' ? '寫程式' : '串接')
     const q = lastJSON(res.text).ask?.trim()
     if (q) return askBack(id, taskId, q, `${t.title}\n${t.detail}`, h => work(id, taskId, part, [hint, h].filter(Boolean).join('\n')), true)
-    const sha = await c.ws.commit(dir, f.dept || '', nm(f, role), `${t.title}${split ? '（先做不用串接的部分）' : part === 'join' ? `（串接${dep}）` : ''}`)
+    const { sha } = await commitOwn(id, taskId, dir, `${t.title}${split ? '（先做不用串接的部分）' : part === 'join' ? `（串接${dep}）` : ''}`)
     const j = lastJSON(res.text)
     patch(id, taskId, { files: sha ? await c.ws.changed(dir) : task(id, taskId)?.files, note: j.summary?.slice(0, 200) })
     const g = c.get(id)!
@@ -661,7 +681,10 @@ ${rules(f, role)}`, t.skills)
   /** 自我檢查：build、測試、重複、抽元件、違反規格、防呆；最多 3 次 */
   async function check(id: string, taskId: string, hint = '') {
     const f = c.get(id)!, t = task(id, taskId)!, role = t.role, dir = c.ws.dirOf(repoOf(f), role)
+    let last = '測試還是沒過'
+    if (allowsTestChange(hint)) patch(id, taskId, { testsFrom: await c.ws.fullHead(dir) }) // 局長看過、同意現在這樣：之後從這版開始比
     for (let i = (t.tries || 0); i < MAX_CHECK; i++) {
+      hint = [hint, takeUndone(id, taskId)].filter(Boolean).join('\n')
       const res = await slots.run(() => patch(id, taskId, { status: 'queued', note: '排隊等自我檢查' }), () => {
         patch(id, taskId, { status: 'checking', note: `自我檢查（第 ${i + 1} 次）`, tries: i + 1 })
         return aiAs(f, role, '自我檢查')(dir, `你是「${f.dept}科」的${nm(f, role)}工程師，工作寫完了，現在自我檢查 ${dirOf(f, role)}/。
@@ -676,15 +699,25 @@ ${hint ? `\n一定要處理：${hint}\n` : ''}
 ${rules(f, role)}`, t.skills)
       })
       if (res.limit || !res.ok) return stuck(id, taskId, res, '自我檢查')
-      const sha = await c.ws.commit(dir, f.dept || '', nm(f, role), `${t.title}：自我檢查`)
+      const { sha, undone } = await commitOwn(id, taskId, dir, `${t.title}：自我檢查`)
+      hint = ''
+      if (undone && i + 1 < MAX_CHECK) continue // 還原後的樣子他還沒看過：讓他再檢查一次
+      const loose = await testsLoosened(dir, dirOf(f, role), task(id, taskId)!.testsFrom || f.dev!.branch)
+      if (loose) {
+        last = `測試變鬆了（${loose}）。真的該刪改就回「可以改測試」，不然回要補什麼`
+        patch(id, taskId, { note: `自我檢查（第 ${i + 1} 次）：${loose}` })
+        hint = `後端比對過，你把測試改鬆了：${loose}。把拿掉的測試和檢查補回來，跳過的打開；測試沒過要改程式，不是改測試。功能真的改了，就改成測新的行為，數量不能變少。`
+        continue
+      }
       patch(id, taskId, { note: `自我檢查（第 ${i + 1} 次）：後端在跑測試` })
       const v = await testSlots.run(() => {}, () => runTests(dir, dirOf(f, role)))
       patch(id, taskId, { test: { ok: v.ok, out: v.out, at: now() }, files: sha ? await c.ws.changed(dir) : task(id, taskId)?.files })
       if (v.ok) return done(id, taskId)
       if (v.broken) return stuck(id, taskId, { ok: false, text: '', turns: 0, error: v.out }, '自我檢查')
+      last = '測試還是沒過'
       hint = `後端跑測試沒過：\n${v.out}`
     }
-    return stuck(id, taskId, { ok: false, text: '', turns: 0, error: `自我檢查 ${MAX_CHECK} 次測試還是沒過` }, '自我檢查')
+    return stuck(id, taskId, { ok: false, text: '', turns: 0, error: `自我檢查 ${MAX_CHECK} 次，${last}` }, '自我檢查')
   }
 
   async function done(id: string, taskId: string) {
@@ -742,7 +775,7 @@ ${drift.length ? `機器檢查找到寫死、沒用變數的樣式（一定要�
     if (res.limit || !res.ok) return stuck(id, taskId, res, '修改')
     const q = lastJSON(res.text).ask?.trim()
     if (q) return askBack(id, taskId, q, hint, h => fix(id, taskId, h))
-    await c.ws.commit(dir, f.dept || '', nm(f, t.role), `${t.title}：照意見修改`)
+    await commitOwn(id, taskId, dir, `${t.title}：照意見修改`)
     patch(id, taskId, { fixing: undefined })
     return check(id, taskId)
   }

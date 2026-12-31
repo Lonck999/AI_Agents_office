@@ -50,7 +50,7 @@ describe('第 2 階段的小工具', () => {
 })
 
 /** 假的 AI、假的跑測試、真的本機 git */
-function office(opts: { reject?: boolean; /** 只有一個純後端的小功能 */ one?: boolean; /** 只有一個有畫面的小功能 */ ui?: boolean; /** 修改時先回問一次；answer 是被問的人的回答（沒有＝要問局長） */ ask?: { answer?: string }; /** 設計稿留了 A／B 兩版等局長選 */ choices?: boolean; /** 規格審查有意見 */ specReview?: boolean; /** 這個角色第一次時間用完（幾次） */ limit?: { role: string; times: number }; /** 局長在 1F 勾了 skill */ skills?: boolean } = {}) {
+function office(opts: { /** 假的 AI 寫完自己的檔案後，再多做什麼（用來搗亂） */ extra?: (dir: string, who: string, prompt: string) => void; reject?: boolean; /** 只有一個純後端的小功能 */ one?: boolean; /** 只有一個有畫面的小功能 */ ui?: boolean; /** 修改時先回問一次；answer 是被問的人的回答（沒有＝要問局長） */ ask?: { answer?: string }; /** 設計稿留了 A／B 兩版等局長選 */ choices?: boolean; /** 規格審查有意見 */ specReview?: boolean; /** 這個角色第一次時間用完（幾次） */ limit?: { role: string; times: number }; /** 局長在 1F 勾了 skill */ skills?: boolean } = {}) {
   const d = mkdtempSync(join(tmpdir(), 'office-dev-'))
   const remote = join(d, 'remote.git'), seed = join(d, 'seed')
   execFileSync('git', ['init', '-q', '--bare', '-b', 'main', remote])
@@ -81,6 +81,7 @@ function office(opts: { reject?: boolean; /** 只有一個純後端的小功能 
       const sub = ROLE_DIR[who as 'db'] || 'x'
       mkdirSync(join(dir, sub), { recursive: true })
       writeFileSync(join(dir, sub, `f${prompts.length}.txt`), prompt.slice(0, 20))
+      opts.extra?.(dir, who, prompt)
     }
     running--
     return { ok: true, text: '{"tests": "pass", "summary": "ok"}', turns: 3 }
@@ -365,6 +366,54 @@ describe('開工前審規格、小專案不分資料庫、卡住自動繼續（2
     expect(b.flow().cards.filter(c => c.action === 'continue').length).toBe(1)
   }, 30000)
 })
+
+describe('只能改自己的資料夾、不能把測試改鬆：後端擋（2026-12-31）', () => {
+  const T = (n: number) => Array.from({ length: n }, (_, i) => `it("t${i}", () => { expect(${i}).toBe(${i}) })\n`).join('')
+  it('改到別人的資料夾：還原、不會 commit 進去，而且會告訴他', async () => {
+    const { dev, flow, ws, full } = office({ ui: true, extra: (dir, who) => { if (who === 'fe') { mkdirSync(join(dir, 'server'), { recursive: true }); writeFileSync(join(dir, 'server/hack.js'), 'x') } } })
+    await dev.start('p1'); await dev.approveSlices('p1'); await dev.approveDesign('p1', flow().cards.find(c => c.action === 'design')!.taskId!)
+    for (let i = 0; i < 400 && taskDone(flow(), 'fe') !== 'done'; i++) await sleep(20)
+    expect(taskDone(flow(), 'fe')).toBe('done')
+    const log = execFileSync('git', ['-C', ws.mainOf('o/r'), 'log', '--all', '--name-only', '--format='], { encoding: 'utf8' })
+    expect(log).toContain('web/f'); expect(log).not.toContain('hack.js')
+    expect(full.some(p => p.includes('後端已經還原（server/hack.js）'))).toBe(true)
+  }, 40000)
+  it('第二個小功能把測試刪掉：退回；補回來才過', async () => {
+    let cut = false
+    const o = office({ extra: (dir, who, prompt) => {
+      if (who !== 'be') return
+      if (prompt.includes('你的工作：月報 API')) cut = true
+      if (prompt.includes('你把測試改鬆了')) cut = false
+      writeFileSync(join(dir, 'server/a.test.js'), T(cut ? 1 : 3))
+    } })
+    await o.dev.start('p1'); await o.dev.approveSlices('p1'); await o.dev.approveDesign('p1', o.flow().cards.find(c => c.action === 'design')!.taskId!)
+    const qa = o.flow().cards.find(c => c.action === 'qa')
+    if (qa) await o.dev.qaResult('p1', qa.taskId!, true, '通過') // 第一個小功能測過，才會做第二個
+    for (let i = 0; i < 600 && !o.full.some(p => p.includes('測試從 3 個變 1 個')); i++) await sleep(20)
+    expect(o.full.some(p => p.includes('你把測試改鬆了：測試從 3 個變 1 個'))).toBe(true)
+    const merged = () => { try { return execFileSync('git', ['-C', o.ws.mainOf('o/r'), 'show', `${o.flow().dev!.branch}:server/a.test.js`], { encoding: 'utf8' }) } catch { return '' } }
+    for (let i = 0; i < 600 && o.verified.filter(x => x === 'spec:server').length < 2; i++) await sleep(20)
+    expect(o.verified.filter(x => x === 'spec:server').length).toBeGreaterThanOrEqual(2) // 補回來之後過關、合進去了
+    expect(merged()).toBe(T(3))
+  }, 60000)
+  it('一直不補：問局長；沒說可以就還是擋，說「可以改測試」才放行', async () => {
+    const o = office({ one: true, extra: (dir, who) => { if (who === 'be') writeFileSync(join(dir, 'server/a.test.js'), T(1)) } })
+    const seed = mkdtempSync(join(tmpdir(), 'office-seed-')) // main 上本來就有 3 個測試
+    const g = (...a: string[]) => execFileSync('git', ['-C', seed, '-c', 'user.name=t', '-c', 'user.email=t@t', ...a])
+    execFileSync('git', ['clone', '-q', o.remote, seed]); mkdirSync(join(seed, 'server')); writeFileSync(join(seed, 'server/a.test.js'), T(3)); g('add', '-A'); g('commit', '-qm', 'tests'); g('push', '-q', 'origin', 'main')
+    const card = () => o.flow().cards.filter(c => c.action === 'continue')
+    await o.dev.start('p1'); await o.dev.approveSlices('p1')
+    for (let i = 0; i < 600 && !card().length; i++) await sleep(20)
+    expect(card()[0].text).toContain('測試從 3 個變 1 個'); expect(card()[0].text).toContain('可以改測試')
+    await o.dev.resume('p1', card()[0].taskId!, '')
+    for (let i = 0; i < 600 && card().length < 2; i++) await sleep(20)
+    expect(card()).toHaveLength(2)
+    await o.dev.resume('p1', card()[0].taskId!, '可以改測試，舊功能拿掉了')
+    for (let i = 0; i < 600 && taskDone(o.flow(), 'be') !== 'done'; i++) await sleep(20)
+    expect(taskDone(o.flow(), 'be')).toBe('done')
+  }, 60000)
+})
+const taskDone = (f: Flow, role: string) => f.dev?.tasks.find(t => t.role === role)?.status
 
 describe('小功能不限 8 個：切法卡片附預估，局長可以先做前幾個（2026-12-28）', () => {
   const raw = (title: string, roles: string[], blockedBy: unknown[] = []) => ({ title, accept: ['看得到'], blockedBy, tasks: roles.map(role => ({ role, title: title + role })) })
