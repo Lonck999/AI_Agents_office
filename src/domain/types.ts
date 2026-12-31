@@ -116,6 +116,10 @@ export interface DevTask {
   files?: string[]; test?: { ok: boolean; out: string; at: string }
   /** 正在照這份意見修改（卡住或後端重開時，接著修的時候還要用）；測試員：上一次瀏覽器測試沒過的報告 */
   fixing?: string
+  /** 改到別人資料夾、被後端還原的檔案：下一次叫他做事時要告訴他 */
+  undone?: string
+  /** 局長說「可以改測試」時的版本：之後從這裡開始比測試有沒有變少 */
+  testsFrom?: string
   /** 時間或步數用完、自動接著做過幾次（超過上限才問局長） */
   autoResumes?: number
   /** 這件工作不清楚時回去問過幾次（問給任務的人；問太多次就改問局長） */

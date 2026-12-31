@@ -71,6 +71,15 @@ export function createWorkspace(dataDir: string) {
         await must(dir, ['clean', '-fdq'])
       }
     },
+    /** AI 改了、還沒 commit 的檔案（改名算刪一個加一個） */
+    async pending(dir: string) {
+      await must(dir, ['add', '-A'])
+      return (await must(dir, ['diff', '--cached', '--name-only', '--no-renames', '-z'])).split('\0').filter(Boolean)
+    },
+    /** 這幾個檔案還原成上一次 commit 的樣子（新加的就拿掉） */
+    async undo(dir: string, files: string[]) {
+      if (files.length) await must(dir, ['--literal-pathspecs', 'restore', '--source=HEAD', '--staged', '--worktree', '--', ...files])
+    },
     /** 把 AI 改的東西 commit 起來；沒改就回 null */
     async commit(dir: string, dept: string, name: string, msg: string) {
       await must(dir, ['add', '-A'])
