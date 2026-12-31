@@ -38,7 +38,7 @@ export function createWorkspace(dataDir: string) {
       const ex = join(main, '.git', 'info', 'exclude')
       mkdirSync(join(main, '.git', 'info'), { recursive: true })
       const had = existsSync(ex) ? readFileSync(ex, 'utf8').split('\n') : []
-      for (const x of ['node_modules/', '.godot/']) if (!had.includes(x)) appendFileSync(ex, `\n${x}\n`)
+      for (const x of ['node_modules/', '.godot/', '.office-shots/']) if (!had.includes(x)) appendFileSync(ex, `\n${x}\n`)
       await must(main, ['fetch', 'origin'])
       const has = (await git(main, ['rev-parse', '--verify', '--quiet', integration])).ok
       if (!has) await must(main, ['branch', integration, 'origin/main'])
