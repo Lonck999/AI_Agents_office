@@ -65,6 +65,13 @@ describe('skipGenerated', () => {
     expect(r.skipped).toEqual(['server/package-lock.json', 'web/dist/app.js'])
     expect(r.diff).toContain('App.vue'); expect(r.diff).toContain('README.md'); expect(r.diff).not.toContain('package-lock')
   })
+  it('放在別的資料夾的打包檔（檔名帶 8 碼雜湊）也不送審；一般的 assets 程式照審', async () => {
+    const { skipGenerated } = await import('./chief')
+    const f = (p: string) => `diff --git a/${p} b/${p}\n+x\n`
+    const r = skipGenerated(f('docs/perf/old-build/assets/index-0ipVWxy6.js') + f('docs/perf/old-build/assets/index-D_x1-9aB.css') + f('game/assets/hero.js') + f('game/view/shadow-cache.js'))
+    expect(r.skipped).toEqual(['docs/perf/old-build/assets/index-0ipVWxy6.js', 'docs/perf/old-build/assets/index-D_x1-9aB.css'])
+    expect(r.diff).toBe(f('game/assets/hero.js') + f('game/view/shadow-cache.js'))
+  })
   it('美術圖和設計預覽頁不送審，同資料夾的圖合成一項；其他 html、設計工具照審', async () => {
     const { skipGenerated } = await import('./chief')
     const f = (p: string, t = '+x') => `diff --git a/${p} b/${p}\n${t}\n`

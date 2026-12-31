@@ -16,7 +16,7 @@ export function parseStepRef(body: string | undefined | null) {
 
 /** 從 diff 找出每個檔案「新版本」可以留言的行號（新增行和前後文） */
 /** 自動產生的檔案（lock 檔、打包結果）：審 PR 不用看，留著只會把 diff 撐爆被截斷 */
-export const GENERATED = /(^|\/)(package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?)$|(^|\/)(dist|build|coverage)\/|\.min\.(js|css)$|\.map$/
+export const GENERATED = /(^|\/)(package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?)$|(^|\/)(dist|build|coverage)\/|(^|\/)assets\/[^/]+-[\w-]{8}\.(js|css)$|\.min\.(js|css)$|\.map$/
 // 美術交件的產出：SVG 圖、docs/design/ 的預覽頁和動作表（由 docs/design/tools 產生，設計師驗收過）
 const ART = /\.svg$|(^|\/)docs\/design\/(index\.html|motion\.json)$/
 // SVG 也能夾帶程式：有這些就照樣送審
