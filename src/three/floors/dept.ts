@@ -29,7 +29,7 @@ export function floorDept(b: Build, g: THREE.Group, f: number, r: DeptRoom, i: n
   const cols = staffed ? Math.min(3, pods) : pods === 4 ? 2 : Math.min(3, pods), rows = Math.ceil(pods / Math.max(1, cols))
   const glass = host.key === b.S.myKey && b.S.isUnlocked ? CLEAR : FROST
   for (let p = 0; p < pods; p++) {
-    const px = -2 + (p % cols - (cols - 1) / 2) * 9.4, pz = staffed ? STAFF_ROW_Z : -.6 + (Math.floor(p / cols) - (rows - 1) / 2) * 8.8
+    const px = -2 + (p % cols - (cols - 1) / 2) * 9.4, pz = withTeam ? STAFF_ROW_Z : duty ? TEAM_POD[1] : -.6 + (Math.floor(p / cols) - (rows - 1) / 2) * 8.8
     rug(g, px, pz, POD_W - .2, POD_D - .2, blend(r.color, 0xf1ede6, .55), .01)
     b.glassRoom(g, f, px, pz, POD_W, POD_D, 2.7, glass, 1.6, 's')
     shown.slice(p * 4, p * 4 + 4).forEach((a, j) => {
@@ -97,7 +97,7 @@ function keeper(b: Build, g: THREE.Group, f: number, dept: string, glass: THREE.
     const st = inside.some(i => stockState(i) === 'bad') ? 'bad' : inside.some(i => stockState(i) === 'soon') ? 'soon' : null
     if (st) put(rack, rbox(.34, .2, .04, emi(LAMP[st], .7), false), x, y + .34, .42)
   })
-  const [px, pz] = DEV_POD
+  const px = X, pz = STAFF_ROW_Z // 緊靠貨架前面
   rug(g, px, pz, POD_W - .2, POD_D - .2, blend(color, 0xf1ede6, .55), .01)
   b.glassRoom(g, f, px, pz, POD_W, POD_D, 2.7, glass, 1.6, 's')
   const desks = DESK_OFF.map(([dx, dz]) => { const o = new THREE.Group(); o.position.set(px + dx, 0, pz + dz); g.add(o); o.add(makeDesk()); return o }), dg = desks[0]
