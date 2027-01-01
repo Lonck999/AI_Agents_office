@@ -2,6 +2,7 @@
 // 每次資料變動都會 new 一個新的 Build，舊的整個丟掉，不需要手動清狀態。
 import * as THREE from 'three'
 import type { Actor } from './actors'
+import type { KeeperCast } from './keeper'
 import type { CoupCast } from './coup'
 import type { Item, Member } from '../domain/types'
 import type { useOfficeStore } from '../stores/office'
@@ -71,6 +72,7 @@ export class Build {
   aiSeats: Record<string, THREE.Object3D> = {}
   doors: { o: THREE.Object3D; f: number }[] = []
   actors: Actor[] = []
+  keepers: KeeperCast[] = []
   roles: RoleTag[] = []
   talks: TalkTag[] = []
   /** 局長室的門：pivot 是門軸，target 是要轉到的角度（引擎每幀慢慢轉過去） */

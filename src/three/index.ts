@@ -8,6 +8,7 @@ import type { DeskObj } from '../domain/types'
 import { animate } from './animate'
 import { actCoup, coupPhase, endCoup, startCoup, stepCoup } from './coup'
 import { stepActors } from './actors'
+import { stepKeeper } from './keeper'
 import { Build, ground, type Nav, type Obj, type Store } from './build'
 import { floorBoss } from './floors/boss'
 import { floorDept } from './floors/dept'
@@ -213,6 +214,7 @@ export function mountOffice({ stage, store: S }: { stage: HTMLElement; store: St
   function tick(now: number) {
     if (!REDUCE) animate(b.objs, (now - t0) / 1000, rig.curVF)
     stepActors(b.actors, Date.now(), (now - t0) / 1000)
+    if (!REDUCE) b.keepers.forEach(k => stepKeeper(k, Date.now(), (now - t0) / 1000))
     stepCoup(b.coup, (now - t0) / 1000, k => snd.play(k))
     if (b.door) { const r = b.door.pivot.rotation, to = coupPhase() === 'run' ? -1.75 : b.door.target; r.y += (to - r.y) * (REDUCE ? 1 : .06) } // 副局長進出局長室時門要開著
     rig.step(REDUCE)
