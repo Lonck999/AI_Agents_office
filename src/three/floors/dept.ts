@@ -89,8 +89,16 @@ function keeper(b: Build, g: THREE.Group, f: number, dept: string) {
   const { S, nav } = b, role = dutyOf(dept)[0], stock = S.stock, act = () => nav.openStock()
   const X = 7.4, Z = -10.8, COLS = 4, W = 8.2, places = stock?.places || [], rows = Math.max(3, Math.ceil(places.length / COLS)), H = 1.05
   const rack = new THREE.Group(); rack.position.set(X, 0, Z); g.add(rack)
-  ;[-W / 2, W / 2].forEach(x => put(rack, rbox(.12, rows * H + .2, 1.1, mat(C.WALNUT_MID, .7)), x, (rows * H + .2) / 2, 0))
-  for (let r = 0; r <= rows; r++) put(rack, rbox(W, .08, 1.1, mat(C.WALNUT_LIGHT, .7)), 0, .12 + r * H, 0)
+  // 黑色角鋼架兩座並排（一座兩欄）：四支方柱露在層板外面、層板前後有折邊、背面鏤空
+  const steel = mat(0x26282b, .45), board = mat(0x3a3d41, .55), U = W / 2, top = rows * H + .12
+  for (const cx of [-U / 2, U / 2]) {
+    ;[-1, 1].forEach(sx => [-.5, .5].forEach(z => put(rack, rbox(.17, top + .22, .17, steel), cx + sx * (U / 2 - .1), (top + .22) / 2, z)))
+    for (let r = 0; r <= rows; r++) {
+      put(rack, rbox(U - .3, .05, 1, board), cx, .135 + r * H, 0)
+      ;[-.48, .48].forEach(z => put(rack, rbox(U - .34, .15, .06, steel), cx, .08 + r * H, z))
+      ;[-1, 1].forEach(sx => put(rack, rbox(.06, .13, .86, steel), cx + sx * (U / 2 - .1), .08 + r * H, 0))
+    }
+  }
   places.forEach((p, k) => {
     const inside = stock!.items.filter(x => x.place === p); if (!inside.length) return
     const x = (k % COLS - (COLS - 1) / 2) * (W / COLS), y = .16 + (rows - 1 - Math.floor(k / COLS)) * H // 第一個位置在左上角
