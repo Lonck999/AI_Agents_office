@@ -23,13 +23,13 @@ export function floorDept(b: Build, g: THREE.Group, f: number, r: DeptRoom, i: n
   rug(g, 0, 0, BW - .4, BD - .4, blend(r.color, 0xf1ede6, .85), -.025)
   rug(g, -2, 0, 30.4, 22.4, blend(r.color, 0xf1ede6, .7), .005)
   // 每 4 位一座玻璃隔間（2×2，跟原版一樣）；門鎖著是霧面，開門後變透明
-  const withTeam = hasOffice.value && hasTeam(r.name), duty = hasOffice.value && !withTeam && dutyOf(r.name).length > 0
-  const shown = r.items.slice().sort((a, b) => waitH(b) - waitH(a)).slice(0, withTeam || duty ? 12 : MAX)
+  const withTeam = hasOffice.value && hasTeam(r.name), duty = hasOffice.value && !withTeam && dutyOf(r.name).length > 0, staffed = withTeam || duty
+  const shown = r.items.slice().sort((a, b) => waitH(b) - waitH(a)).slice(0, staffed ? 12 : MAX)
   const n = shown.length, pods = Math.ceil(n / 4)
-  const cols = withTeam ? Math.min(3, pods) : pods === 4 ? 2 : Math.min(3, pods), rows = Math.ceil(pods / Math.max(1, cols))
+  const cols = staffed ? Math.min(3, pods) : pods === 4 ? 2 : Math.min(3, pods), rows = Math.ceil(pods / Math.max(1, cols))
   const glass = host.key === b.S.myKey && b.S.isUnlocked ? CLEAR : FROST
   for (let p = 0; p < pods; p++) {
-    const px = -2 + (p % cols - (cols - 1) / 2) * 9.4, pz = withTeam ? STAFF_ROW_Z : -.6 + (Math.floor(p / cols) - (rows - 1) / 2) * 8.8
+    const px = -2 + (p % cols - (cols - 1) / 2) * 9.4, pz = staffed ? STAFF_ROW_Z : -.6 + (Math.floor(p / cols) - (rows - 1) / 2) * 8.8
     rug(g, px, pz, POD_W - .2, POD_D - .2, blend(r.color, 0xf1ede6, .55), .01)
     b.glassRoom(g, f, px, pz, POD_W, POD_D, 2.7, glass, 1.6, 's')
     shown.slice(p * 4, p * 4 + 4).forEach((a, j) => {
@@ -41,8 +41,8 @@ export function floorDept(b: Build, g: THREE.Group, f: number, r: DeptRoom, i: n
       b.objs.push({ a, m: host, b: bn, f, room: id, h, phase: (k * 1.37 + i) % 6 })
     })
   }
-  if (duty) keeper(b, g, f, r.name)
-  if (!n && !withTeam) { plant(g, -2, 0, 1.3); plant(g, -8, -4, 1); plant(g, 4, 4, 1) } // 空樓層才擺；有團隊就不擺
+  if (duty) keeper(b, g, f, r.name, glass, r.color)
+  if (!n && !staffed) { plant(g, -2, 0, 1.3); plant(g, -8, -4, 1); plant(g, 4, 4, 1) } // 空樓層才擺；除了科長還有別人就不擺
   // 科室門面：色牌牆、白板、茶水間
   if (withTeam) taskWall(b, g, r.name)
   else put(g, rbox(6, 2.2, .12, mat(blend(r.color, 0xffffff, .15), .6)), -2, 2.2, -11.5)
@@ -82,9 +82,9 @@ function chief(b: Build, g: THREE.Group, f: number, dept: string) {
   b.signAt(g, X - .6, 3.3, 0, { f, text: `${dept}科長`, sub, act })
 }
 
-/** 倉管：後牆的貨架一格一個存放位置，有東西才有箱子，快到期黃燈、過期紅燈；前面一張桌子，倉管坐著顧 */
+/** 倉管：後牆的貨架一格一個存放位置，有東西才有箱子，快到期黃燈、過期紅燈；倉管坐在貨架前的玻璃隔間裡（跟團隊一樣的座位，其他三張桌子留給之後的角色） */
 const LAMP = { bad: 0xd9443a, soon: 0xe3a93a }
-function keeper(b: Build, g: THREE.Group, f: number, dept: string) {
+function keeper(b: Build, g: THREE.Group, f: number, dept: string, glass: THREE.Material, color: number) {
   const { S, nav } = b, role = dutyOf(dept)[0], stock = S.stock, act = () => nav.openStock()
   const X = 7.4, Z = -10.8, COLS = 4, W = 8.2, places = stock?.places || [], rows = Math.max(3, Math.ceil(places.length / COLS)), H = 1.05
   const rack = new THREE.Group(); rack.position.set(X, 0, Z); g.add(rack)
@@ -97,12 +97,16 @@ function keeper(b: Build, g: THREE.Group, f: number, dept: string) {
     const st = inside.some(i => stockState(i) === 'bad') ? 'bad' : inside.some(i => stockState(i) === 'soon') ? 'soon' : null
     if (st) put(rack, rbox(.34, .2, .04, emi(LAMP[st], .7), false), x, y + .34, .42)
   })
-  const dg = new THREE.Group(); dg.position.set(X - .6, 0, -4.6); dg.rotation.y = Math.PI; g.add(dg); dg.add(makeDesk()) // 轉過來：坐在櫃檯後面、背對貨架
+  const [px, pz] = DEV_POD
+  rug(g, px, pz, POD_W - .2, POD_D - .2, blend(color, 0xf1ede6, .55), .01)
+  b.glassRoom(g, f, px, pz, POD_W, POD_D, 2.7, glass, 1.6, 's')
+  const desks = DESK_OFF.map(([dx, dz]) => { const o = new THREE.Group(); o.position.set(px + dx, 0, pz + dz); g.add(o); o.add(makeDesk()); return o }), dg = desks[0]
   const bn = makeBunny('chat', 0, { animal: role.animal, fur: role.fur, scarf: role.scarf, prop: 'proposal' }); bn.position.set(0, -.1, 1.05); bn.rotation.y = Math.PI; dg.add(bn)
   if (bn.userData.tail) bn.userData.tail.visible = false
   bn.userData.arm.visible = !!stock?.items.some(i => stockState(i) === 'bad') // 有過期的就舉手
   b.deco(bn, 'bob', f, .6, act)
-  b.signAt(g, X, rows * H + 1.2, Z, { f, text: role.name, sub: stockLine(stock), act })
+  b.roles.push({ key: `r:${dept}:duty`, o: bn, f, text: role.name, icon: '', aria: `${dept}科 ${role.name}`, act, tag: {} })
+  b.signAt(g, X, rows * H + 1.2, Z, { f, text: '貨架', sub: stockLine(stock), act })
 }
 
 /**
