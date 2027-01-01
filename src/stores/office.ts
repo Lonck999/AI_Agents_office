@@ -2,6 +2,7 @@ import type { UsageDoc } from '../domain/usage'
 import { acceptHMRUpdate, defineStore } from 'pinia'
 import { computed, ref, shallowRef } from 'vue'
 import type { CollectionRef, Db, DocRef, Sample, User } from '../runtime/types'
+import type { StockDoc } from '../domain/types'
 import type { ChiefPattern, ChiefReport, DoorState, Flow, Item, LockDoc, Member, Project, Msg, ReqDoc, ReqItem } from '../domain/types'
 import { getRuntime, runtimeMode } from '../runtime'
 import { EV, GIFTS, HANDS, HOUR, BASE_DEPTS, OTHER_DEPT, activeItems, coinsOf, dayKey, deptList as deptListOf, deptNameError, deptOf, projectCoins, projectError, repoNameError, urgencyGrade, gradeOf, newId, openReqItems, strHash } from '../domain/rules'
@@ -53,6 +54,8 @@ export const useOfficeStore = defineStore('office', () => {
   const chiefReports = ref<ChiefReport[]>([])
   const chiefPatterns = ref<ChiefPattern[]>([])
   const flows = ref<Flow[]>([])
+  /** 倉管的帳本；沒有就是 null */
+  const stock = ref<StockDoc | null>(null)
   /** AI 花費紀錄的加總（後端記） */
   const usage = ref<UsageDoc>({ flows: {} })
   /** 副局長在暫代局長職務（後端照這個決定要不要代理） */
@@ -339,6 +342,7 @@ export const useOfficeStore = defineStore('office', () => {
           chiefMeta.value = { checkedAt: v?.checkedAt, nextAt: v?.nextAt, running: !!v?.running, error: v?.error }
         }, () => {})
         priv.doc('usage').onSnapshot(d => { const v = d.exists ? d.data() : null; usage.value = v?.flows && typeof v.flows === 'object' ? v as unknown as UsageDoc : { flows: {} } }, () => {})
+        priv.doc('stock').onSnapshot(d => { const v = d.exists ? d.data() : null; stock.value = Array.isArray(v?.items) && Array.isArray(v?.places) ? v as unknown as StockDoc : null }, () => {})
         deputyRef = priv.doc('deputy')
         deputyRef.onSnapshot(d => { deputyOn.value = !!(d.exists && d.data()?.on === true) }, () => {})
         priv.doc('flows').onSnapshot(d => { const v = d.exists ? d.data()?.list : null; flows.value = Array.isArray(v) ? v : [] }, () => {})
@@ -381,7 +385,7 @@ export const useOfficeStore = defineStore('office', () => {
     status, myKey, myId, hasSample, raw, reqs, secretItems, profileNames, guestPreview, lastSeen, muted, customDepts, hiddenDepts, deptList,
     lockDoc, lockLoaded, hasPin, isUnlocked, doorState, touch,
     projects, addProject, closeProject, reopenProject, requestGithub, completeStep,
-    chiefRepos, chiefReports, chiefPatterns, chiefMeta, saveChiefRepos, flows, usage, flowsKey, deputyOn, setDeputy,
+    chiefRepos, chiefReports, chiefPatterns, chiefMeta, saveChiefRepos, flows, stock, usage, flowsKey, deputyOn, setDeputy,
     members, me, hostM, isHost, reqKey, myReq, visibleMsgs, unread, waitingCount, coinsEarned,
     memberName, toLabel, speaker, recentEvents, usedToday,
     saveMember, saveDesk, setItemStatus, addItem, sendMsg, sendEvent, saveReq, setReqStatus, sendRequest,

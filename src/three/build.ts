@@ -26,6 +26,7 @@ export interface Nav {
   openSort(): void
   openRole(dept: string, role: string): void
   openTasks(dept: string): void
+  openStock(): void
   lockNow(): void
   openCoup(): void
   toast(msg: string): void

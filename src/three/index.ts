@@ -43,6 +43,7 @@ export interface OfficeApi {
   openSort(): void
   openRole(dept: string, role: string): void
   openTasks(dept: string): void
+  openStock(): void
   openGuide(): void
   openGate(): void
   openFloor(): void
@@ -66,7 +67,7 @@ export function mountOffice({ stage, store: S }: { stage: HTMLElement; store: St
   const placer = new LabelPlacer()
 
   /* ---------- 蓋大樓 ---------- */
-  const nav: Nav = { go, openLounge: () => openLounge(), openBoard, openMine, openSend, openWall, openGate, lockNow, openArchive, openChief, openMeeting, openSort, openRole, openTasks, openCoup: () => openSheet('coup'), toast: m => toast(m) }
+  const nav: Nav = { go, openLounge: () => openLounge(), openBoard, openMine, openSend, openWall, openGate, lockNow, openArchive, openChief, openMeeting, openSort, openRole, openTasks, openStock, openCoup: () => openSheet('coup'), toast: m => toast(m) }
 
   function clearWorld() {
     rig.world.traverse(o => { // 材質有快取共用，不丟；自己畫的（任務牆螢幕）才丟
@@ -156,6 +157,8 @@ export function mountOffice({ stage, store: S }: { stage: HTMLElement; store: St
   /** 開發角色：看他現在的任務、改了哪些檔案、測試結果 */
   function openRole(dept: string, role: string) { openSheet('role', { dept, role }) }
   function openTasks(dept: string) { openSheet('tasks', { dept }) }
+  /** 倉管的帳本：局長才看得到，鎖著要先刷卡 */
+  function openStock() { if (!S.isHost) return; if (!S.isUnlocked) { openGate(); return } openSheet('stock') }
   function openMeeting() { go('partners'); openSheet('meeting') }
   /** 科長（本機版）：局長才看得到，鎖著要先刷卡 */
   function openChief(dept: string) {
@@ -221,7 +224,7 @@ export function mountOffice({ stage, store: S }: { stage: HTMLElement; store: St
   const onResize = () => { clearTimeout(rt); rt = setTimeout(layout, 120) }
   addEventListener('resize', onResize)
 
-  const stopWatch = watch(() => [S.members, S.reqs, S.doorState, S.visibleMsgs, S.isHost, S.profileNames, S.deptList, S.projects, S.chiefRepos, S.chiefReports, S.flowsKey], layout)
+  const stopWatch = watch(() => [S.members, S.reqs, S.doorState, S.visibleMsgs, S.isHost, S.profileNames, S.deptList, S.projects, S.chiefRepos, S.chiefReports, S.flowsKey, S.stock], layout)
   // 副局長代理的開關（後端存的）：別的分頁或重開後跟著同步
   const stopDeputy = watch(() => S.deputyOn, on => { if (on) actCoup(); else endCoup() }, { immediate: true })
   layout()
@@ -229,7 +232,7 @@ export function mountOffice({ stage, store: S }: { stage: HTMLElement; store: St
 
   return {
     go, turn: d => { rig.yawT += d }, openDesk, cycleSound: () => snd.cycle(), close, toast, play: k => snd.play(k),
-    openItem, openLounge, openBoard, openMine, openSend, openWall, openArchive, openChief, openMeeting, openSort, openRole, openTasks, openGuide, openGate, openFloor, setPreview, lockNow,
+    openItem, openLounge, openBoard, openMine, openSend, openWall, openArchive, openChief, openMeeting, openSort, openRole, openTasks, openStock, openGuide, openGate, openFloor, setPreview, lockNow,
     coup() { startCoup(); void S.setDeputy(true) },
     dispose() {
       cancelAnimationFrame(raf); clearTimeout(rt); stopWatch(); stopDeputy(); unbind(); snd.dispose()

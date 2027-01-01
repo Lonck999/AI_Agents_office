@@ -1,0 +1,12 @@
+// 倉管的帳本
+.stock-find{width:100%;box-sizing:border-box;margin:10px 0 2px}
+.stock-alerts{border:1px solid var(--line);border-radius:12px;padding:2px 12px 10px;margin:10px 0}
+.stock-list{list-style:none;padding:0;margin:4px 0 10px;display:grid;gap:6px;
+  li{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
+  b{font-weight:600;overflow-wrap:anywhere}
+  small{color:var(--muted);overflow-wrap:anywhere}
+  .exp{flex:none;font-size:11.5px;padding:1px 8px;border-radius:9px;border:1px solid var(--line);color:var(--muted);font-variant-numeric:tabular-nums}
+  .exp.ok{color:var(--done);border-color:var(--done)}
+  .exp.soon{color:var(--coin);border-color:var(--pending)}
+  .exp.bad{color:#fff;background:#c8442f;border-color:#c8442f;font-weight:700}
+}
