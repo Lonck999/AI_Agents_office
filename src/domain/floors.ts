@@ -46,11 +46,21 @@ export const FLOORS: Record<string, FloorTemplate> = {
     gates: { brief: true, plan: false, slices: false, play: true, merge: false },
   },
 }
+/**
+ * 值班角色：不做專案、天天顧同一件事的人（沒有流程，也不吃 AI 額度）。
+ *   跟團隊分開：科室有值班角色不代表會開發專案，hasTeam 還是看 FLOORS
+ */
+export interface DutyRole { id: 'keeper'; name: string; animal: string; fur?: number; scarf?: number }
+export const DUTY: Record<string, DutyRole[]> = { 家庭: [{ id: 'keeper', name: '倉管', animal: 'shiba', scarf: 0x6f9a52 }] }
+export const dutyOf = (dept: string | undefined): DutyRole[] => (dept && Object.hasOwn(DUTY, dept) ? DUTY[dept] : [])
 export const hasTeam = (dept: string | undefined): dept is string => !!dept && Object.hasOwn(FLOORS, dept)
 /** 沒有團隊的科室當成工作科（舊資料、測試） */
 export const floorOf = (dept: string | undefined): FloorTemplate => (hasTeam(dept) ? FLOORS[dept] : FLOORS['工作'])
-/** 科長＋團隊；沒團隊回 0（不顯示「1 位團隊」，那 1 位只是科長） */
-export const teamSize = (dept: string) => (hasTeam(dept) ? 1 + FLOORS[dept].team.length : 0)
+/** 科長＋團隊＋值班角色；都沒有就回 0（不顯示「1 位團隊」，那 1 位只是科長） */
+export const teamSize = (dept: string) => {
+  const n = (hasTeam(dept) ? FLOORS[dept].team.length : 0) + dutyOf(dept).length
+  return n ? n + 1 : 0
+}
 
 const COMMON: Record<FlowRole | 'sorter' | 'chief', string> = { sorter: '分類', pm: 'PM', sa: 'SA', design: '設計', db: '資料庫', be: '後端', fe: '前端', qa: '測試', chief: '科長' }
 /** 職稱：同一個代號在不同科叫不同名字 */

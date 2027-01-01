@@ -210,3 +210,6 @@ export interface Flow {
   updatedAt: string
 }
 export interface FlowsDoc { list: Flow[]; updatedAt?: string }
+/** 倉管帳本的一樣東西。days：離到期還有幾天（負的是過期），沒有到期日是 null；noExp：該登記到期日卻沒登記 */
+export interface StockItem { id: number; name: string; kind: string; place: string; qty?: string | null; exp?: string | null; note?: string | null; days: number | null; noExp?: boolean }
+export interface StockDoc { places: string[]; items: StockItem[]; updatedAt: string }

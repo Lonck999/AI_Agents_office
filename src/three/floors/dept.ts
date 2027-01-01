@@ -3,7 +3,8 @@ import * as THREE from 'three'
 import { SOFT, animalOf, waitH } from '../../domain/rules'
 import { chiefCounts } from '../../domain/chief'
 import { activeProjects, DEV_STATUS, hasTeam, roleIcon, roleName, teamSize, wallTasks } from '../../domain/flow'
-import { floorOf } from '../../domain/floors'
+import { dutyOf, floorOf } from '../../domain/floors'
+import { stockLine, stockState } from '../../domain/stock'
 import type { FlowRole } from '../../domain/types'
 import type { Actor } from '../actors'
 import { DESK_OFF, DEV_POD, POD_D, POD_OF, POD_W, SEAT, SEAT_SLOT, STAFF_ROW_Z, TEAM_POD } from '../team'
@@ -22,8 +23,8 @@ export function floorDept(b: Build, g: THREE.Group, f: number, r: DeptRoom, i: n
   rug(g, 0, 0, BW - .4, BD - .4, blend(r.color, 0xf1ede6, .85), -.025)
   rug(g, -2, 0, 30.4, 22.4, blend(r.color, 0xf1ede6, .7), .005)
   // 每 4 位一座玻璃隔間（2×2，跟原版一樣）；門鎖著是霧面，開門後變透明
-  const withTeam = hasOffice.value && hasTeam(r.name)
-  const shown = r.items.slice().sort((a, b) => waitH(b) - waitH(a)).slice(0, withTeam ? 12 : MAX)
+  const withTeam = hasOffice.value && hasTeam(r.name), duty = hasOffice.value && !withTeam && dutyOf(r.name).length > 0
+  const shown = r.items.slice().sort((a, b) => waitH(b) - waitH(a)).slice(0, withTeam || duty ? 12 : MAX)
   const n = shown.length, pods = Math.ceil(n / 4)
   const cols = withTeam ? Math.min(3, pods) : pods === 4 ? 2 : Math.min(3, pods), rows = Math.ceil(pods / Math.max(1, cols))
   const glass = host.key === b.S.myKey && b.S.isUnlocked ? CLEAR : FROST
@@ -40,6 +41,7 @@ export function floorDept(b: Build, g: THREE.Group, f: number, r: DeptRoom, i: n
       b.objs.push({ a, m: host, b: bn, f, room: id, h, phase: (k * 1.37 + i) % 6 })
     })
   }
+  if (duty) keeper(b, g, f, r.name)
   if (!n && !withTeam) { plant(g, -2, 0, 1.3); plant(g, -8, -4, 1); plant(g, 4, 4, 1) } // 空樓層才擺；有團隊就不擺
   // 科室門面：色牌牆、白板、茶水間
   if (withTeam) taskWall(b, g, r.name)
@@ -78,6 +80,29 @@ function chief(b: Build, g: THREE.Group, f: number, dept: string) {
   b.deco(bn, 'bob', f, 1.1, act)
   const sub = !repos.length ? '還沒綁 repo' : c.request ? `${c.request} 件請求合併` : c.issues ? `${c.issues} 份報告` : '沒有新的 PR'
   b.signAt(g, X - .6, 3.3, 0, { f, text: `${dept}科長`, sub, act })
+}
+
+/** 倉管：後牆的貨架一格一個存放位置，有東西才有箱子，快到期黃燈、過期紅燈；前面一張桌子，倉管坐著顧 */
+const LAMP = { bad: 0xd9443a, soon: 0xe3a93a }
+function keeper(b: Build, g: THREE.Group, f: number, dept: string) {
+  const { S, nav } = b, role = dutyOf(dept)[0], stock = S.stock, act = () => nav.openStock()
+  const X = 7.4, Z = -10.8, COLS = 4, W = 8.2, places = stock?.places || [], rows = Math.max(3, Math.ceil(places.length / COLS)), H = 1.05
+  const rack = new THREE.Group(); rack.position.set(X, 0, Z); g.add(rack)
+  ;[-W / 2, W / 2].forEach(x => put(rack, rbox(.12, rows * H + .2, 1.1, mat(C.WALNUT_MID, .7)), x, (rows * H + .2) / 2, 0))
+  for (let r = 0; r <= rows; r++) put(rack, rbox(W, .08, 1.1, mat(C.WALNUT_LIGHT, .7)), 0, .12 + r * H, 0)
+  places.forEach((p, k) => {
+    const inside = stock!.items.filter(x => x.place === p); if (!inside.length) return
+    const x = (k % COLS - (COLS - 1) / 2) * (W / COLS), y = .16 + (rows - 1 - Math.floor(k / COLS)) * H // 第一個位置在左上角
+    put(rack, rbox(1.5, .62, .8, mat(0xd8c7a4, .8)), x, y + .31, 0); put(rack, rbox(1.56, .1, .86, mat(0xb99c6b, .8)), x, y + .66, 0)
+    const st = inside.some(i => stockState(i) === 'bad') ? 'bad' : inside.some(i => stockState(i) === 'soon') ? 'soon' : null
+    if (st) put(rack, rbox(.34, .2, .04, emi(LAMP[st], .7), false), x, y + .34, .42)
+  })
+  const dg = new THREE.Group(); dg.position.set(X - .6, 0, -4.6); dg.rotation.y = Math.PI; g.add(dg); dg.add(makeDesk()) // 轉過來：坐在櫃檯後面、背對貨架
+  const bn = makeBunny('chat', 0, { animal: role.animal, fur: role.fur, scarf: role.scarf, prop: 'proposal' }); bn.position.set(0, -.1, 1.05); bn.rotation.y = Math.PI; dg.add(bn)
+  if (bn.userData.tail) bn.userData.tail.visible = false
+  bn.userData.arm.visible = !!stock?.items.some(i => stockState(i) === 'bad') // 有過期的就舉手
+  b.deco(bn, 'bob', f, .6, act)
+  b.signAt(g, X, rows * H + 1.2, Z, { f, text: role.name, sub: stockLine(stock), act })
 }
 
 /**
