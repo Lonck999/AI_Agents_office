@@ -7,6 +7,7 @@ import { dutyOf, floorOf } from '../../domain/floors'
 import { stockLine, stockState } from '../../domain/stock'
 import type { FlowRole } from '../../domain/types'
 import type { Actor } from '../actors'
+import { COUNTER_Z, SEAT_Z } from '../keeper'
 import { DESK_OFF, DEV_POD, POD_D, POD_OF, POD_W, SEAT, SEAT_SLOT, STAFF_ROW_Z, TEAM_POD } from '../team'
 import { hasOffice } from '../../composables/useLocal'
 import type { Build } from '../build'
@@ -41,7 +42,7 @@ export function floorDept(b: Build, g: THREE.Group, f: number, r: DeptRoom, i: n
       b.objs.push({ a, m: host, b: bn, f, room: id, h, phase: (k * 1.37 + i) % 6 })
     })
   }
-  if (duty) keeper(b, g, f, r.name, glass, r.color)
+  if (duty) keeper(b, g, f, r.name)
   if (!n && !staffed) { plant(g, -2, 0, 1.3); plant(g, -8, -4, 1); plant(g, 4, 4, 1) } // 空樓層才擺；除了科長還有別人就不擺
   // 科室門面：色牌牆、白板、茶水間
   if (withTeam) taskWall(b, g, r.name)
@@ -82,9 +83,9 @@ function chief(b: Build, g: THREE.Group, f: number, dept: string) {
   b.signAt(g, X - .6, 3.3, 0, { f, text: `${dept}科長`, sub, act })
 }
 
-/** 倉管：後牆的貨架一格一個存放位置，有東西才有箱子，快到期黃燈、過期紅燈；倉管坐在貨架前的玻璃隔間裡（跟團隊一樣的座位，其他三張桌子留給之後的角色） */
+/** 倉管：後牆的貨架一格一個存放位置，有東西才有箱子，快到期黃燈、過期紅燈；倉管坐在貨架前的櫃台，時不時起身巡貨架（keeper.ts） */
 const LAMP = { bad: 0xd9443a, soon: 0xe3a93a }
-function keeper(b: Build, g: THREE.Group, f: number, dept: string, glass: THREE.Material, color: number) {
+function keeper(b: Build, g: THREE.Group, f: number, dept: string) {
   const { S, nav } = b, role = dutyOf(dept)[0], stock = S.stock, act = () => nav.openStock()
   const X = 7.4, Z = -10.8, COLS = 4, W = 8.2, places = stock?.places || [], rows = Math.max(3, Math.ceil(places.length / COLS)), H = 1.05
   const rack = new THREE.Group(); rack.position.set(X, 0, Z); g.add(rack)
@@ -97,14 +98,16 @@ function keeper(b: Build, g: THREE.Group, f: number, dept: string, glass: THREE.
     const st = inside.some(i => stockState(i) === 'bad') ? 'bad' : inside.some(i => stockState(i) === 'soon') ? 'soon' : null
     if (st) put(rack, rbox(.34, .2, .04, emi(LAMP[st], .7), false), x, y + .34, .42)
   })
-  const px = X, pz = STAFF_ROW_Z // 緊靠貨架前面
-  rug(g, px, pz, POD_W - .2, POD_D - .2, blend(color, 0xf1ede6, .55), .01)
-  b.glassRoom(g, f, px, pz, POD_W, POD_D, 2.7, glass, 1.6, 's')
-  const desks = DESK_OFF.map(([dx, dz]) => { const o = new THREE.Group(); o.position.set(px + dx, 0, pz + dz); g.add(o); o.add(makeDesk()); return o }), dg = desks[0]
-  const bn = makeBunny('chat', 0, { animal: role.animal, fur: role.fur, scarf: role.scarf, prop: 'proposal' }); bn.position.set(0, -.1, 1.05); bn.rotation.y = Math.PI; dg.add(bn)
+  // 櫃台：跟 1F 服務大廳同一款，倉管坐在櫃台和貨架中間
+  put(g, rbox(3.4, 1.15, 1.1, mat(C.WHITE, .4)), X, .58, Z + COUNTER_Z); put(g, rbox(3.6, .08, 1.3, mat(C.OAK, .5)), X, 1.19, Z + COUNTER_Z)
+  put(g, rbox(.7, .06, .5, mat(0x5b6f8a, .7)), X + .9, 1.26, Z + COUNTER_Z); put(g, rbox(.62, .02, .44, mat(0xf7f3ea)), X + .9, 1.3, Z + COUNTER_Z) // 帳本
+  const chair = put(g, makeChair(), X, 0, Z + SEAT_Z)
+  const bn = makeBunny('chat', 0, { animal: role.animal, fur: role.fur, scarf: role.scarf, prop: 'proposal' }); bn.position.set(X, -.1, Z + SEAT_Z); g.add(bn)
+  chair.rotation.y = Math.PI // 面向整個科室
   if (bn.userData.tail) bn.userData.tail.visible = false
   bn.userData.arm.visible = !!stock?.items.some(i => stockState(i) === 'bad') // 有過期的就舉手
-  b.deco(bn, 'bob', f, .6, act)
+  b.objs.push({ b: bn, f, phase: 0, act }) // 可以點（動作交給 keeper.ts）
+  b.keepers.push({ body: bn, chair, x: X, z: Z, cols: COLS, rows, width: W })
   b.roles.push({ key: `r:${dept}:duty`, o: bn, f, text: role.name, icon: '', aria: `${dept}科 ${role.name}`, act, tag: {} })
   b.signAt(g, X, rows * H + 1.2, Z, { f, text: '貨架', sub: stockLine(stock), act })
 }
