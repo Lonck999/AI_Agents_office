@@ -19,6 +19,8 @@ export interface GithubConfig {
 }
 export interface Config {
   ai?: { provider: Provider; model?: string; ok?: boolean }
+  /** 哪個角色用哪個模型（角色代號 → Claude 模型），蓋過 ai.ts 的 ROLE_MODEL；填空字串＝跟大家一樣。只有 Claude Code 會用到 */
+  models?: Record<string, string>
   keys?: Partial<Record<KeyProvider, string>>
   github?: GithubConfig
   /** 每個 skill 適合哪些角色（1F 服務大廳勾）；SA 只能從勾過的指派 */

@@ -8,6 +8,9 @@ const tags = new AsyncLocalStorage<UseTag>()
 /** fn 裡面叫的 AI 都算在這個人頭上 */
 export const asUser = <T>(tag: UseTag, fn: () => T): T => tags.run(tag, fn)
 
+/** 現在是誰在叫 AI */
+export const currentUser = () => tags.getStore()?.who
+
 type Sink = (tag: UseTag, use: AiUse) => void
 let sink: Sink | null = null
 export function onUse(fn: Sink | null) { sink = fn }

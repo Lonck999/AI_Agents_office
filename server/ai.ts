@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Config, KeyProvider, Provider } from './config.ts'
 import { claudeJSONDone, run, version } from './run.ts'
-import { apiTokens, claudeUse, report } from './usage.ts'
+import { apiTokens, claudeUse, currentUser, report } from './usage.ts'
 import type { AiUse } from '../src/domain/usage.ts'
 
 export const PROVIDERS: { id: Provider; name: string; kind: 'cli' | 'key'; hint: string }[] = [
@@ -18,6 +18,11 @@ export const PROVIDERS: { id: Provider; name: string; kind: 'cli' | 'key'; hint:
 ]
 /** API key 版預設用的模型，可以在 data/config.json 的 ai.model 改 */
 export const DEFAULT_MODEL: Record<KeyProvider, string> = { anthropic: 'claude-sonnet-5-5', openai: 'gpt-4.1-mini', google: 'gemini-2.5-flash' }
+
+/** 特別指定模型的角色，其他人用 Claude Code 的預設模型。技術規劃想錯，後面寫程式、審查、測試都要重來，叫的次數又少，所以用最強的（2027-01-02 局長同意） */
+export const ROLE_MODEL: Record<string, string> = { sa: 'claude-fable-5-2' }
+/** 這個角色要指定哪個模型；undefined＝用預設 */
+export const modelFor = (cfg: Config, who = currentUser()): string | undefined => (who && (cfg.models?.[who] ?? ROLE_MODEL[who])) || undefined
 
 export interface Detected { id: Provider; installed: boolean; version?: string | null; loggedIn?: boolean | null; hasKey?: boolean }
 
@@ -50,12 +55,23 @@ export async function sample(cfg: Config, prompt: string, chosen: Provider | und
   try {
     if (provider === 'claude-code') {
       // 用 json 輸出：收到完整結果就結束，不用等行程自己關（見 run.ts 的 doneWhen）
-      const r = await run('claude', ['-p', '--output-format', 'json', '--tools', '', '--no-session-persistence'], { timeout, cwd: quiet, input: prompt, doneWhen: claudeJSONDone })
-      if (!r.ok) fail('Claude Code 沒有回應：' + (r.err || r.out).trim().slice(0, 300))
-      let j: { result?: string; is_error?: boolean } = {}
-      try { j = JSON.parse(r.out) } catch { fail('Claude Code 沒有回應：' + r.out.trim().slice(0, 300)) }
-      Object.assign(use, claudeUse(j as Record<string, unknown>))
-      return j.is_error ? fail('Claude Code 出錯了：' + (j.result || '').slice(0, 300)) : done((j.result || '').trim())
+      const once = async (model?: string) => {
+        const r = await run('claude', ['-p', '--output-format', 'json', '--tools', '', '--no-session-persistence', ...(model ? ['--model', model] : [])],
+          { timeout: Math.max(1000, timeout - (Date.now() - t0)), cwd: quiet, input: prompt, doneWhen: claudeJSONDone })
+        if (!r.ok) fail('Claude Code 沒有回應：' + (r.err || r.out).trim().slice(0, 300))
+        let j: { result?: string; is_error?: boolean } = {}
+        try { j = JSON.parse(r.out) } catch { fail('Claude Code 沒有回應：' + r.out.trim().slice(0, 300)) }
+        Object.assign(use, claudeUse(j as Record<string, unknown>))
+        return j.is_error ? fail('Claude Code 出錯了：' + (j.result || '').slice(0, 300)) : (j.result || '').trim()
+      }
+      const model = modelFor(cfg)
+      if (!model) return done(await once())
+      try { return done(await once(model)) } catch (e) {
+        // 指定的模型叫不動（額度用完、太忙）就改用預設的，不要讓專案停在這裡；時間快用完就不重試
+        if (timeout - (Date.now() - t0) < timeout / 3) throw e
+        console.error(`[office] ${model} 叫不動，改用預設模型：`, (e as Error).message)
+        return done(await once())
+      }
     }
     if (provider === 'codex') {
       const out = join(quiet, 'last.txt')
