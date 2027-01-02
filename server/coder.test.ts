@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { BASH_ALLOW, browserCommand, browserScript, claudeArgs, sandboxSettings } from './coder.ts'
+import { BASH_ALLOW, browserCommand, browserScript, claudeArgs, handoffOf, sandboxSettings } from './coder.ts'
 import { createWorkspace } from './workspace.ts'
 
 describe('寫程式的 AI 沙盒', () => {
@@ -17,7 +17,7 @@ describe('寫程式的 AI 沙盒', () => {
     expect(args[args.indexOf('--max-turns') + 1]).toBe('50')
   })
   it('Bash 只開白名單：不能 push／commit／curl／rm', () => {
-    expect(BASH_ALLOW.every(x => /^Bash\((npm|npx|git (status|diff|log|rm))/.test(x))).toBe(true)
+    expect(BASH_ALLOW.every(x => /^Bash\((npm|npx|date\)$|git (status|diff|log|rm))/.test(x))).toBe(true) // date 只能不帶參數
     expect(BASH_ALLOW.join()).not.toMatch(/push|commit|merge|curl|\(rm/) // 只有 git rm，沒有 rm
   })
   it('作業系統沙盒：只通 npm registry、讀不到憑證和 API key', () => {
@@ -27,6 +27,25 @@ describe('寫程式的 AI 沙盒', () => {
     expect(s.filesystem.denyRead).toEqual(expect.arrayContaining(['/x/data/config.json', '/x/data/users', join(homedir(), '.ssh'), join(homedir(), '.config/gh')]))
     expect(JSON.parse(args[args.indexOf('--settings') + 1])).toEqual(sandboxSettings('/x/data'))
   })
+})
+
+describe('逾時的交接單', () => {
+  const use = (id: string, name: string, input: object) => JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', id, name, input }] } })
+  const got = (id: string, content: unknown) => JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, content }] } })
+  it('列出改過的檔案、測試結果；測試之後又改過、沒跑完的都寫清楚', () => {
+    const h = handoffOf([
+      use('1', 'Edit', { file_path: '/w/fe/game/a.js' }), use('2', 'Bash', { command: 'npm test --prefix game' }), got('2', 'RUN\n      Tests  12 passed (12)\n   Duration 3s'),
+      use('3', 'Write', { file_path: '/w/fe/game/b.js' }), use('4', 'Bash', { command: 'npx vitest run b' }), got('4', [{ type: 'text', text: ' FAIL  tests/b.test.js > 會倒下' }]),
+      use('5', 'Bash', { command: 'git status' }), use('6', 'Bash', { command: 'node /t/browser.mjs game/dist s.mjs' }), '{"type":"assistant","mess',
+    ].join('\n'), '/w/fe').split('\n')
+    expect(h).toEqual([
+      '改過的檔案：game/a.js、game/b.js',
+      '跑過：npm test --prefix game → Tests  12 passed (12)（之後又改過 game/b.js）',
+      '跑過：npx vitest run b → FAIL  tests/b.test.js > 會倒下（之後沒再改檔案）',
+      '跑過：node browser.mjs game/dist s.mjs → 沒跑完就被中斷（之後沒再改檔案）',
+    ])
+  })
+  it('什麼都沒做就不用交接', () => expect(handoffOf('', '/w')).toBe(''))
 })
 
 describe('工程師的無頭瀏覽器（2026-12-31）', () => {

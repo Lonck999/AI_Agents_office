@@ -50,7 +50,7 @@ describe('第 2 階段的小工具', () => {
 })
 
 /** 假的 AI、假的跑測試、真的本機 git */
-function office(opts: { /** 假的 AI 寫完自己的檔案後，再多做什麼（用來搗亂） */ extra?: (dir: string, who: string, prompt: string) => void; reject?: boolean; /** 只有一個純後端的小功能 */ one?: boolean; /** 只有一個有畫面的小功能 */ ui?: boolean; /** 修改時先回問一次；answer 是被問的人的回答（沒有＝要問局長） */ ask?: { answer?: string }; /** 設計稿留了 A／B 兩版等局長選 */ choices?: boolean; /** 規格審查有意見 */ specReview?: boolean; /** 這個角色第一次時間用完（幾次） */ limit?: { role: string; times: number }; /** 局長在 1F 勾了 skill */ skills?: boolean } = {}) {
+function office(opts: { /** 後端工程師在提示有這段字的那一步，第一次先交沒做完的 */ unfinished?: string; /** 假的 AI 寫完自己的檔案後，再多做什麼（用來搗亂） */ extra?: (dir: string, who: string, prompt: string) => void; reject?: boolean; /** 只有一個純後端的小功能 */ one?: boolean; /** 只有一個有畫面的小功能 */ ui?: boolean; /** 修改時先回問一次；answer 是被問的人的回答（沒有＝要問局長） */ ask?: { answer?: string }; /** 設計稿留了 A／B 兩版等局長選 */ choices?: boolean; /** 規格審查有意見 */ specReview?: boolean; /** 這個角色第一次時間用完（幾次） */ limit?: { role: string; times: number }; /** 局長在 1F 勾了 skill */ skills?: boolean } = {}) {
   const d = mkdtempSync(join(tmpdir(), 'office-dev-'))
   const remote = join(d, 'remote.git'), seed = join(d, 'seed')
   execFileSync('git', ['init', '-q', '--bare', '-b', 'main', remote])
@@ -62,12 +62,12 @@ function office(opts: { /** 假的 AI 寫完自己的檔案後，再多做什麼
 
   let flow: Flow = { id: 'p1', project: '記帳', stage: 'approved', dept: '工作', sort: { msgs: [] }, pm: { qa: [], requirements: '記帳' }, sa: { qa: [], feedback: [], rev: 1, plan: { stack: 'node', summary: 's', arch: 'a', flow: 'f' } }, cards: [], beats: [], updatedAt: '' }
   const proj = { id: 'p1', repo: { full: 'o/r', url: '' } } as unknown as Project
-  let running = 0, maxRunning = 0, reviews = 0, opened = 0, pushed = 0, broken = false
+  let running = 0, maxRunning = 0, reviews = 0, opened = 0, pushed = 0, broken = false, half = false, limited = 0
   const prompts: string[] = [], full: string[] = [], verified: string[] = [], refSeen: boolean[] = []
   // 假的 AI：在自己的資料夾寫一個檔案，回報測試通過；後端比資料庫早做完自己的部分（要等）
   const coder = async (dir: string, prompt: string): Promise<CodeResult> => {
     full.push(prompt); if (broken) { broken = false; return { ok: false, text: '', turns: 0, error: '斷線' } }
-    if (opts.limit && basename(dir) === opts.limit.role && opts.limit.times > 0 && !prompt.includes('請只讀程式碼驗收')) { opts.limit.times--; return { ok: false, text: '', turns: 50, limit: 'time' } as CodeResult }
+    if (opts.limit && basename(dir) === opts.limit.role && opts.limit.times > 0 && !prompt.includes('請只讀程式碼驗收')) { opts.limit.times--; return { ok: false, text: '', turns: 50, limit: 'time', handoff: `跑過：npm test → 第 ${++limited} 次的結果` } as CodeResult }
     running++; maxRunning = Math.max(maxRunning, running); prompts.push(basename(dir) + ':' + prompt.slice(0, 40))
     const who = basename(dir)
     await sleep(who === 'db' ? 30 : 5)
@@ -84,6 +84,7 @@ function office(opts: { /** 假的 AI 寫完自己的檔案後，再多做什麼
       opts.extra?.(dir, who, prompt)
     }
     running--
+    if (opts.unfinished && who === 'be' && prompt.includes(opts.unfinished) && !half) { half = true; return { ok: true, text: '{"tests": "pass", "summary": "寫了一半", "unfinished": "還沒寫匯出"}', turns: 3 } }
     return { ok: true, text: '{"tests": "pass", "summary": "ok"}', turns: 3 }
   }
   const rid = () => Math.random().toString(36).slice(2, 8)
@@ -360,10 +361,35 @@ describe('開工前審規格、小專案不分資料庫、卡住自動繼續（2
     expect(a.flow().cards.some(c => c.action === 'continue')).toBe(false)
     expect(a.flow().stage).toBe('pr')
     expect(a.full.some(p => p.includes('接著把剩下的做完'))).toBe(true)
+    // 交接單：下一輪看得到前面每一輪的結果；做完之後就清掉，不會一直帶著
+    const be = a.full.filter(p => p.includes('後端工程師') && p.includes('交接單'))
+    expect(be).toHaveLength(2)
+    expect(be[0]).toContain('第 1 次的結果'); expect(be[0]).not.toContain('第 2 次的結果')
+    expect(be[1]).toContain('第 1 次的結果'); expect(be[1]).toContain('第 2 次的結果')
+    expect(a.flow().dev!.tasks.some(t => t.handoff)).toBe(false)
     const b = office({ one: true, limit: { role: 'be', times: 3 } })
     await b.dev.start('p1'); await b.dev.approveSlices('p1')
     for (let i = 0; i < 100 && !b.flow().cards.some(c => c.action === 'continue'); i++) await sleep(20)
     expect(b.flow().cards.filter(c => c.action === 'continue').length).toBe(1)
+  }, 30000)
+})
+
+describe('工程師不要把時間用在重複測試（2027-01-02）', () => {
+  it.each(['這次要做的', '現在自我檢查'])('時間不夠先交：不算做完，帶著還剩什麼接著做（%s）', async step => {
+    const o = office({ one: true, unfinished: step })
+    await o.dev.start('p1'); await o.dev.approveSlices('p1')
+    for (let i = 0; i < 100 && o.flow().stage !== 'pr'; i++) await sleep(20)
+    expect(o.flow().stage).toBe('pr')
+    const again = o.full.filter(p => p.includes(step) && p.includes('後端工程師') && p.includes('他說還剩：還沒寫匯出'))
+    expect(again).toHaveLength(1)
+    expect(o.flow().dev!.tasks.find(t => t.role === 'be')!.autoResumes).toBe(1)
+  }, 30000)
+  it('工程師知道幾點會被結束；自我檢查只跑改到的測試，全套由後端跑', async () => {
+    const { dev, full } = office({ one: true })
+    await dev.start('p1'); await dev.approveSlices('p1')
+    const check = full.find(p => p.includes('現在自我檢查'))!
+    expect(check).toMatch(/現在 \d\d:\d\d，到 \d\d:\d\d 會被強制結束/)
+    expect(check).toContain('全套由後端跑'); expect(check).not.toContain('npm test --prefix server 都要過')
   }, 30000)
 })
 

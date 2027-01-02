@@ -82,7 +82,7 @@ export function createSlots(n: number) {
 }
 
 /** AI 最後一行的 JSON（{"tests": "pass", "summary": "..."}）；沒有就當成沒說 */
-export function lastJSON(text: string): { tests?: string; summary?: string; ok?: boolean; ask?: string } {
+export function lastJSON(text: string): { tests?: string; summary?: string; ok?: boolean; ask?: string; unfinished?: string } {
   const m = [...text.matchAll(/\{[^{}]*\}/g)].pop()
   if (!m) return {}
   try { return JSON.parse(m[0]) } catch { return {} }
@@ -132,6 +132,7 @@ export const qaPassed = (text: string) => /^\s*(全部)?(通過|pass(ed)?)/i.tes
 
 /** 前端自己開瀏覽器看畫面（2026-12-31 局長同意）；Godot 專案沒有網頁，用不到 */
 const BROWSER_RULES = (dir: string) => `- 網頁做完要自己用瀏覽器看過（Godot 專案不用）：先 npm run build --prefix ${dir}，寫步驟檔 .office-shots/steps.mjs，再跑 ${browserCommand()} ${dir}/dist .office-shots/steps.mjs 1280x720（最後是畫面大小，手機用 375x812 或 844x390；Bash 的 timeout 設 300000）。截圖在 .office-shots/，用 Read 打開看，有問題就改到好。
+  拍圖很慢，會把時間用完：只拍這次改到的畫面，最多 3 張；一次跑一個，不要同時開兩個；跑超過 3 分鐘或失敗一次就不要重拍，在回報寫「待測試員補測」。拍過之後沒再改畫面，就不用再拍。
   步驟檔的寫法：export default async ({ page, shot, log }) => { await page.click('text=開始'); await shot('開始後') }，page 是 Playwright 的 page。那是打包版，開發版才有的除錯變數不在裡面。
   這個瀏覽器只開得到打包好的檔案：沒有外網、沒有後端（要看有資料的畫面，就在步驟裡用 page.route 給假資料再 page.reload()）。3D 是軟體畫的，每秒只有幾格，載入和轉場要多等（等畫面上的字出現或消失，不要只等固定秒數），不能拿來量效能；要量效能、要真手機的，在回報寫「待測試員補測」，不用停下來問。
   跑出「沒有無頭瀏覽器」或打不開就跳過，在回報寫一句，不要自己裝。
@@ -373,9 +374,10 @@ ${f.change.brief}
   }
   function rules(f: Flow, role: DevRole) {
     const P = promptsOf(f), dir = dirOf(f, role)
+    const at = (min: number) => new Date(Date.now() + min * 60e3).toTimeString().slice(0, 5)
     return `工作規則：
-- 你在一個 git worktree 裡（目前目錄）。不要 commit、不要 push，後端會幫你 commit。
-- 你能用的指令只有：npm install／ci／test／run build／run test／run lint、npx vitest、npx tsc、git status／diff／log，要刪檔用 git rm（不能用 rm）。網路只通 npm。不能用 cd，要在子資料夾跑就用 --prefix，例如 npm test --prefix ${dir}。
+${role === 'design' ? '' : `- 時間限制：現在 ${at(0)}，到 ${at(LIMITS.minutes)} 會被強制結束。用 date 看現在幾點；${at(LIMITS.minutes - 3)} 之後不要再開始測試、打包或拍圖，馬上收尾回報。沒做完就在最後一行的 JSON 加 "unfinished": "還剩什麼"，下一輪會接著做；做完了就不要加。\n`}- 你在一個 git worktree 裡（目前目錄）。不要 commit、不要 push，後端會幫你 commit。
+- 你能用的指令只有：npm install／ci／test／run build／run test／run lint、npx vitest、npx tsc、git status／diff／log、date，要刪檔用 git rm（不能用 rm）。網路只通 npm。不能用 cd，要在子資料夾跑就用 --prefix，例如 npm test --prefix ${dir}。
 - 你只負責 ${dir}/ 這個資料夾（docs/ 可以加說明）。不要改別人的資料夾，後端會還原；缺東西就在回報裡寫出來。
 - 不要為了通過而刪測試、減少檢查或加 skip／only，後端會比對數量，變少就退回。
 ${P ? `- Godot 專案跑測試只能用這個指令：${godotCommand()} ${dir}（不能直接叫 godot）\n${P.codeRules}\n` : ''}${role === 'fe' ? BROWSER_RULES(dir) : ''}- 規格在 docs/spec.md，一定要照規格做；設計稿在 docs/design/（有的話）。
@@ -618,7 +620,19 @@ ${rules(f, 'design')}`, roleSkills(f, 'design')))
       await c.ws.undo(dir, bad)
       patch(id, taskId, { undone: `你改到別人的資料夾，後端已經還原（${bad.slice(0, 10).join('、')}${bad.length > 10 ? ` 等 ${bad.length} 個檔案` : ''}）。只改 ${dirOf(f, t.role)}/ 就能做完的話，改你自己這邊；做不到就照規則用 ask 問，不要再改那些檔案。` })
     }
-    return { sha: await c.ws.commit(dir, f.dept || '', nm(f, t.role), msg), undone: bad.length > 0 }
+    const sha = await c.ws.commit(dir, f.dept || '', nm(f, t.role), msg)
+    patch(id, taskId, { handoff: undefined }) // 進了 commit，交接單就用完了
+    return { sha, undone: bad.length > 0 }
+  }
+  /** 上一輪沒做完留下的交接單 */
+  function handoffNote(id: string, taskId: string) {
+    const h = task(id, taskId)?.handoff
+    return h ? `\n上一輪時間用完留下的交接單（後端照紀錄整理的）。檔案都還在，先用 git status、git diff 看一下，從沒做完的地方接著做。已經過、之後又沒改到的測試和截圖不要重做：\n${h}\n` : ''
+  }
+  /** 工程師自己說時間不夠、先交出來：當成時間用完，接著做，不能算做完 */
+  const unfinished = (res: CodeResult): CodeResult | null => {
+    const left = lastJSON(res.text).unfinished
+    return typeof left === 'string' && left.trim() ? { ok: false, text: '', turns: res.turns, limit: 'time', handoff: `他說還剩：${left.trim().slice(0, 600)}\n他的回報：${res.text.slice(-900)}` } : null
   }
   /** 拿出要告訴他的還原紀錄（只講一次） */
   function takeUndone(id: string, taskId: string) {
@@ -655,10 +669,11 @@ ${scope(f)}
 你的工作：${t.title}\n${t.detail}
 
 這次要做的：${what}
-${f.change?.kind === 'bug' ? BUG_RULES : ''}${hint ? `\n局長給的提示：${hint}\n` : ''}${undone ? `\n${undone}\n` : ''}
+${f.change?.kind === 'bug' ? BUG_RULES : ''}${hint ? `\n局長給的提示：${hint}\n` : ''}${undone ? `\n${undone}\n` : ''}${handoffNote(id, taskId)}
 ${rules(f, role)}`, t.skills)
     })
     if (res.limit || !res.ok) return stuck(id, taskId, res, part === 'own' ? '寫程式' : '串接')
+    const left = unfinished(res); if (left) return stuck(id, taskId, left, part === 'own' ? '寫程式' : '串接')
     const q = lastJSON(res.text).ask?.trim()
     if (q) return askBack(id, taskId, q, `${t.title}\n${t.detail}`, h => work(id, taskId, part, [hint, h].filter(Boolean).join('\n')), true)
     const { sha } = await commitOwn(id, taskId, dir, `${t.title}${split ? '（先做不用串接的部分）' : part === 'join' ? `（串接${dep}）` : ''}`)
@@ -696,16 +711,17 @@ ${rules(f, role)}`, t.skills)
         patch(id, taskId, { status: 'checking', note: `自我檢查（第 ${i + 1} 次）`, tries: i + 1 })
         return aiAs(f, role, '自我檢查')(dir, `你是「${f.dept}科」的${nm(f, role)}工程師，工作寫完了，現在自我檢查 ${dirOf(f, role)}/。
 ${scope(f)}
-1. ${promptsOf(f)?.runTests || `npm run build --prefix ${ROLE_DIR[role]} 和 npm test --prefix ${ROLE_DIR[role]} 都要過。後端會自己再跑一次，沒有測試或沒過都不算完成`}
+1. ${promptsOf(f)?.runTests || `npm run build --prefix ${ROLE_DIR[role]} 要過；測試只跑測得到這次改動的那幾個檔，全套由後端跑，沒過會把輸出給你。沒有測試或沒過都不算完成`}
 2. 有沒有重複的程式、能抽成元件或函式的地方
 3. 有沒有違反 docs/spec.md 的地方；驗收條件裡你負責的部分，每一條至少要有一個測試
 4. 防呆：輸入驗證、API 錯誤處理、重複送出、邊界情況（空值、超長、0、負數）
 ${TEST_RULES}
-發現問題就直接改好，改完重跑第 1 步。
-${hint ? `\n一定要處理：${hint}\n` : ''}
+發現問題就直接改好，改完重跑第 1 步。沒發現問題就直接回報，不用為了保險再測一次。
+${handoffNote(id, taskId)}${hint ? `\n一定要處理：${hint}\n` : ''}
 ${rules(f, role)}`, t.skills)
       })
       if (res.limit || !res.ok) return stuck(id, taskId, res, '自我檢查')
+      const left = unfinished(res); if (left) return stuck(id, taskId, left, '自我檢查')
       const { sha, undone } = await commitOwn(id, taskId, dir, `${t.title}：自我檢查`)
       hint = ''
       if (undone && i + 1 < MAX_CHECK) continue // 還原後的樣子他還沒看過：讓他再檢查一次
@@ -777,9 +793,10 @@ ${drift.length ? `機器檢查找到寫死、沒用變數的樣式（一定要�
     const f = c.get(id)!, t = task(id, taskId)!, dir = c.ws.dirOf(repoOf(f), t.role)
     const res = await slots.run(() => patch(id, taskId, { status: 'queued' }), () => {
       patch(id, taskId, { status: 'coding', note: '照意見修改' })
-      return aiAs(f, t.role, '照意見修改')(dir, `你是「${f.dept}科」的${nm(f, t.role)}工程師。照下面的意見修改：\n${hint}\n${scope(f)}\n${rules(f, t.role)}`, t.skills)
+      return aiAs(f, t.role, '照意見修改')(dir, `你是「${f.dept}科」的${nm(f, t.role)}工程師。照下面的意見修改：\n${hint}\n${handoffNote(id, taskId)}${scope(f)}\n${rules(f, t.role)}`, t.skills)
     })
     if (res.limit || !res.ok) return stuck(id, taskId, res, '修改')
+    const left = unfinished(res); if (left) return stuck(id, taskId, left, '修改')
     const q = lastJSON(res.text).ask?.trim()
     if (q) return askBack(id, taskId, q, hint, h => fix(id, taskId, h))
     await commitOwn(id, taskId, dir, `${t.title}：照意見修改`)
@@ -931,6 +948,7 @@ ${promptsOf(f) ? '- design（美術動畫）：圖和動作本身要重畫、重
   function stuck(id: string, taskId: string, res: CodeResult, what: string) {
     const why = res.limit === 'time' ? `跑了 ${LIMITS.minutes} 分鐘還沒做完` : res.limit === 'turns' ? `用完 ${LIMITS.turns} 步還沒做完` : res.error || '出錯了'
     const n = task(id, taskId)?.autoResumes || 0
+    if (res.limit && res.handoff) patch(id, taskId, { handoff: [task(id, taskId)?.handoff, res.handoff].filter(Boolean).join('\n---\n').slice(-5000) }) // 連續好幾輪沒做完，前面跑過的也留著
     // 只是時間或步數用完：同一件工作前 AUTO_RESUME 次自動接著做，不用問局長（2026-12-28 局長決定）
     if (res.limit && n < AUTO_RESUME) {
       patch(id, taskId, { status: 'failed', note: `${what}：${why}`, autoResumes: n + 1 })

@@ -48,7 +48,7 @@ ${f.change?.kind === 'bug' ? '- 一個 bug 就是一個小功能，不要為了�
   early: '\n美術和動作還沒被局長同意：這次先用簡單圖形（方塊、圓形、純色）把玩法完整做出來，要真的能玩；圖和動作集中在一個地方載入，之後換上去不用改規則，標 TODO。',
   join: '美術和動作局長同意了，docs/design/ 已經合進你的資料夾。把簡單圖形換成正式的：docs/design/assets/ 的圖複製進 game/，照 docs/design/MOTION.md 的格數、毫秒、命中格接動作，刪掉 TODO。規則和數值不要因為換圖而改。',
   full: '把這件工作完整做完，附上測試。圖和動作照 docs/design/（有的話），沒有就先用簡單圖形。',
-  runTests: '網頁版：npm run build --prefix game 和 npm test --prefix game 都要過；Godot 版：用下面工作規則寫的 Godot 測試指令。後端會自己再跑一次，沒有測試或沒過都不算完成',
+  runTests: '網頁版：npm run build --prefix game 要過；測試只跑測得到這次改動的那幾個檔（npm test --prefix game -- 檔名），全套由後端跑，沒過會把輸出給你。Godot 版：用下面工作規則寫的 Godot 測試指令。沒有測試或沒過都不算完成',
   codeRules: '- 移動、計時一律乘上經過的時間，不要假設每秒幾格；固定亂數種子，測試才會每次一樣。\n- 測規則不用開畫面：給輸入、推進時間、看狀態。',
   design: a => `${a.context}
 
