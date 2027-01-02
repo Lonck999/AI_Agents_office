@@ -15,6 +15,7 @@ import { createChief } from './chief.ts'
 import { createVerify } from './verify.ts'
 import { createFlows } from './flow.ts'
 import { createWorkspace } from './workspace.ts'
+import { cookDir, createCook } from './cook.ts'
 import { createKeeper, ledgerIn, stockDir } from './keeper.ts'
 import { createApi, createTelegram, readSettings } from './telegram.ts'
 import { deptList, deptNameError, projectError } from '../src/domain/rules.ts'
@@ -270,6 +271,9 @@ const keeper = createKeeper({
   ...(tg && { send: (() => { const api = createApi(tg.token); return (text: string) => api('sendMessage', { chat_id: tg.user, text: text.slice(0, 4000) }) })() }),
 })
 
+// ---------- 廚師：食譜和每次做菜的檢討（有帳本才有） ----------
+const cook = createCook({ ...ledgerIn(cookDir(), 'cook'), save: doc => store.set(PRIV, 'cook', doc) })
+
 // ---------- 正式版：把 dist/ 當網站 ----------
 const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json' }
 function serveStatic(req: IncomingMessage, res: ServerResponse) {
@@ -296,4 +300,4 @@ const server = createServer(async (req, res) => {
   if (!h) return send(res, 404, { error: '沒有這個 API' })
   try { send(res, 200, await h(req, res)) } catch (e) { send(res, 400, { error: msg(e) }) }
 })
-server.listen(PORT, '127.0.0.1', () => { console.log(`[office] 後端在 http://127.0.0.1:${PORT}（資料：${DATA}）`); chief.start(); flows.recover(); flows.startNew(); telegram?.start(); keeper.start() })
+server.listen(PORT, '127.0.0.1', () => { console.log(`[office] 後端在 http://127.0.0.1:${PORT}（資料：${DATA}）`); chief.start(); flows.recover(); flows.startNew(); telegram?.start(); keeper.start(); cook.start() })

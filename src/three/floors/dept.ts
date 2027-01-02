@@ -4,9 +4,11 @@ import { SOFT, animalOf, waitH } from '../../domain/rules'
 import { chiefCounts } from '../../domain/chief'
 import { activeProjects, DEV_STATUS, hasTeam, roleIcon, roleName, teamSize, wallTasks } from '../../domain/flow'
 import { dutyOf, floorOf } from '../../domain/floors'
+import { cookLine } from '../../domain/cook'
 import { stockLine, stockState } from '../../domain/stock'
 import type { FlowRole } from '../../domain/types'
 import type { Actor } from '../actors'
+import { BOOK_Z, STAND_Z, STOVE_X } from '../cook'
 import { COUNTER_Z, SEAT_Z } from '../keeper'
 import { DESK_OFF, DEV_POD, POD_D, POD_OF, POD_W, SEAT, SEAT_SLOT, STAFF_ROW_Z, TEAM_POD } from '../team'
 import { hasOffice } from '../../composables/useLocal'
@@ -42,7 +44,7 @@ export function floorDept(b: Build, g: THREE.Group, f: number, r: DeptRoom, i: n
       b.objs.push({ a, m: host, b: bn, f, room: id, h, phase: (k * 1.37 + i) % 6 })
     })
   }
-  if (duty) keeper(b, g, f, r.name)
+  if (duty) { keeper(b, g, f, r.name); cook(b, g, f, r.name) }
   if (!n && !staffed) { plant(g, -2, 0, 1.3); plant(g, -8, -4, 1); plant(g, 4, 4, 1) } // 空樓層才擺；除了科長還有別人就不擺
   // 科室門面：色牌牆、白板、茶水間
   if (withTeam) taskWall(b, g, r.name)
@@ -86,7 +88,8 @@ function chief(b: Build, g: THREE.Group, f: number, dept: string) {
 /** 倉管：後牆的貨架一格一個存放位置，有東西才有箱子，快到期黃燈、過期紅燈；倉管坐在貨架前的櫃台，時不時起身巡貨架（keeper.ts） */
 const LAMP = { bad: 0xd9443a, soon: 0xe3a93a }
 function keeper(b: Build, g: THREE.Group, f: number, dept: string) {
-  const { S, nav } = b, role = dutyOf(dept)[0], stock = S.stock, act = () => nav.openStock()
+  const role = dutyOf(dept).find(x => x.id === 'keeper'); if (!role) return
+  const { S, nav } = b, stock = S.stock, act = () => nav.openStock()
   const X = 7.4, Z = -10.8, COLS = 4, W = 8.2, places = stock?.places || [], rows = Math.max(3, Math.ceil(places.length / COLS)), H = 1.05
   const rack = new THREE.Group(); rack.position.set(X, 0, Z); g.add(rack)
   // 黑色角鋼架兩座並排（一座兩欄）：四支方柱露在層板外面、層板前後有折邊、背面鏤空
@@ -116,8 +119,41 @@ function keeper(b: Build, g: THREE.Group, f: number, dept: string) {
   bn.userData.arm.visible = !!stock?.items.some(i => stockState(i) === 'bad') // 有過期的就舉手
   b.objs.push({ b: bn, f, phase: 0, act }) // 可以點（動作交給 keeper.ts）
   b.keepers.push({ body: bn, chair, x: X, z: Z, cols: COLS, rows, width: W })
-  b.roles.push({ key: `r:${dept}:duty`, o: bn, f, text: role.name, icon: '', aria: `${dept}科 ${role.name}`, act, tag: {} })
+  b.roles.push({ key: `r:${dept}:keeper`, o: bn, f, text: role.name, icon: '', aria: `${dept}科 ${role.name}`, act, tag: {} })
   b.signAt(g, X, rows * H + 1.2, Z, { f, text: '貨架', sub: stockLine(stock), act })
+}
+
+/** 廚師：後牆的廚房（冰箱、水槽、爐台），前面一張料理檯放食譜本；廚師站在檯子後面寫食譜，時不時回爐台攪湯、試味道（cook.ts） */
+function cook(b: Build, g: THREE.Group, f: number, dept: string) {
+  const role = dutyOf(dept).find(x => x.id === 'cook'); if (!role) return
+  const { S, nav } = b, act = () => nav.openCook(), X = -9.4, Z = -10.8
+  const k = new THREE.Group(); k.position.set(X, 0, Z); g.add(k)
+  const wood = mat(0xe9dcc4, .7), steel = mat(0xb9c0c2, .35), dark = mat(0x26282b, .45), top = mat(C.MARBLE, .3)
+  // 下櫃、檯面、磁磚牆、吊櫃
+  put(k, rbox(4.5, .92, 1.1, wood), .75, .48, 0); put(k, rbox(4.6, .1, 1.2, top), .75, .99, .02)
+  ;[-.75, .75, 2.25].forEach(x => { put(k, rbox(1.38, .7, .04, mat(0xf3e9d6, .7)), x, .48, .57); put(k, rbox(.5, .05, .05, dark), x, .74, .61) })
+  put(k, rbox(4.5, 1.1, .08, mat(0xcfe0dc, .4)), .75, 1.6, -.5)
+  ;[-.9, 2.4].forEach(x => { put(k, rbox(1.3, .8, .6, wood), x, 2.6, -.25); put(k, rbox(.05, .26, .05, dark), x + .45, 2.4, .08) })
+  // 冰箱
+  put(k, rbox(1.3, 2.7, 1.1, steel), -2.25, 1.35, 0); put(k, rbox(1.32, .04, 1.12, dark), -2.25, 1.75, 0)
+  ;[1.25, 2.1].forEach(y => put(k, rbox(.06, .5, .08, dark), -1.78, y, .6))
+  // 水槽、爐台、抽油煙機、湯鍋
+  put(k, rbox(.9, .03, .6, steel), -.9, 1.05, .05); put(k, cyl(.035, .035, .5, 8, steel), -.9, 1.3, -.3); put(k, rbox(.05, .05, .3, steel), -.9, 1.54, -.17)
+  put(k, rbox(1.4, .04, .8, dark), STOVE_X, 1.06, .05); put(k, cyl(.26, .26, .04, 14, emi(0xe8703a, .7)), STOVE_X, 1.09, .1)
+  put(k, rbox(1.3, .22, .8, steel), STOVE_X, 2.5, -.15); put(k, rbox(.5, .8, .4, steel), STOVE_X, 3.0, -.3)
+  put(k, cyl(.34, .31, .4, 16, mat(0xc8442f, .4)), STOVE_X, 1.31, .1); put(k, cyl(.3, .3, .02, 16, mat(0xe9b45c, .6)), STOVE_X, 1.515, .1)
+  ;[-1, 1].forEach(s => put(k, rbox(.14, .06, .16, dark), STOVE_X + s * .39, 1.38, .1))
+  const ladle = new THREE.Group(); ladle.position.set(STOVE_X, 1.5, .1); k.add(ladle)
+  put(ladle, cyl(.025, .025, .8, 6, mat(0xa9774d, .8)), .1, .32, .06).rotation.z = -.22
+  // 料理檯：砧板、胡蘿蔔、攤開的食譜本
+  put(g, rbox(3.4, 1.0, 1.1, wood), X, .5, Z + BOOK_Z); put(g, rbox(3.6, .1, 1.3, top), X, 1.05, Z + BOOK_Z)
+  put(g, rbox(.9, .05, .6, mat(0xb98a5e, .8)), X - 1, 1.13, Z + BOOK_Z); ;[-.16, .02, .2].forEach(x => put(g, cyl(.09, .09, .06, 10, mat(0xe8833a, .7)), X - 1 + x, 1.19, Z + BOOK_Z))
+  put(g, rbox(.86, .05, .58, mat(0xc8442f, .7)), X + .2, 1.13, Z + BOOK_Z); ;[-1, 1].forEach(s => put(g, rbox(.38, .03, .5, mat(0xfbf7ec, .9)), X + .2 + s * .2, 1.17, Z + BOOK_Z))
+  const bn = makeBunny('chat', 0, { animal: role.animal, fur: role.fur, scarf: role.scarf, chef: role.chef }); bn.position.set(X, 0, Z + STAND_Z); g.add(bn)
+  b.objs.push({ b: bn, f, phase: 0, act }) // 可以點（動作交給 cook.ts）
+  b.cooks.push({ body: bn, ladle, x: X, z: Z })
+  b.roles.push({ key: `r:${dept}:cook`, o: bn, f, text: role.name, icon: '', aria: `${dept}科 ${role.name}`, act, tag: {}, h: 3.5 })
+  b.signAt(g, X - 2.2, 4.3, Z, { f, text: '廚房', sub: cookLine(S.cook), act })
 }
 
 /**

@@ -8,6 +8,7 @@ import type { DeskObj } from '../domain/types'
 import { animate } from './animate'
 import { actCoup, coupPhase, endCoup, startCoup, stepCoup } from './coup'
 import { stepActors } from './actors'
+import { stepCook } from './cook'
 import { stepKeeper } from './keeper'
 import { Build, ground, type Nav, type Obj, type Store } from './build'
 import { floorBoss } from './floors/boss'
@@ -45,6 +46,7 @@ export interface OfficeApi {
   openRole(dept: string, role: string): void
   openTasks(dept: string): void
   openStock(): void
+  openCook(): void
   openGuide(): void
   openGate(): void
   openFloor(): void
@@ -68,7 +70,7 @@ export function mountOffice({ stage, store: S }: { stage: HTMLElement; store: St
   const placer = new LabelPlacer()
 
   /* ---------- 蓋大樓 ---------- */
-  const nav: Nav = { go, openLounge: () => openLounge(), openBoard, openMine, openSend, openWall, openGate, lockNow, openArchive, openChief, openMeeting, openSort, openRole, openTasks, openStock, openCoup: () => openSheet('coup'), toast: m => toast(m) }
+  const nav: Nav = { go, openLounge: () => openLounge(), openBoard, openMine, openSend, openWall, openGate, lockNow, openArchive, openChief, openMeeting, openSort, openRole, openTasks, openStock, openCook, openCoup: () => openSheet('coup'), toast: m => toast(m) }
 
   function clearWorld() {
     rig.world.traverse(o => { // 材質有快取共用，不丟；自己畫的（任務牆螢幕）才丟
@@ -160,6 +162,8 @@ export function mountOffice({ stage, store: S }: { stage: HTMLElement; store: St
   function openTasks(dept: string) { openSheet('tasks', { dept }) }
   /** 倉管的帳本：局長才看得到，鎖著要先刷卡 */
   function openStock() { if (!S.isHost) return; if (!S.isUnlocked) { openGate(); return } openSheet('stock') }
+  /** 廚師的食譜：一樣局長才看得到 */
+  function openCook() { if (!S.isHost) return; if (!S.isUnlocked) { openGate(); return } openSheet('cook') }
   function openMeeting() { go('partners'); openSheet('meeting') }
   /** 科長（本機版）：局長才看得到，鎖著要先刷卡 */
   function openChief(dept: string) {
@@ -215,6 +219,7 @@ export function mountOffice({ stage, store: S }: { stage: HTMLElement; store: St
     if (!REDUCE) animate(b.objs, (now - t0) / 1000, rig.curVF)
     stepActors(b.actors, Date.now(), (now - t0) / 1000)
     if (!REDUCE) b.keepers.forEach(k => stepKeeper(k, Date.now(), (now - t0) / 1000))
+    if (!REDUCE) b.cooks.forEach(c => stepCook(c, Date.now(), (now - t0) / 1000))
     stepCoup(b.coup, (now - t0) / 1000, k => snd.play(k))
     if (b.door) { const r = b.door.pivot.rotation, to = coupPhase() === 'run' ? -1.75 : b.door.target; r.y += (to - r.y) * (REDUCE ? 1 : .06) } // 副局長進出局長室時門要開著
     rig.step(REDUCE)
@@ -226,7 +231,7 @@ export function mountOffice({ stage, store: S }: { stage: HTMLElement; store: St
   const onResize = () => { clearTimeout(rt); rt = setTimeout(layout, 120) }
   addEventListener('resize', onResize)
 
-  const stopWatch = watch(() => [S.members, S.reqs, S.doorState, S.visibleMsgs, S.isHost, S.profileNames, S.deptList, S.projects, S.chiefRepos, S.chiefReports, S.flowsKey, S.stock], layout)
+  const stopWatch = watch(() => [S.members, S.reqs, S.doorState, S.visibleMsgs, S.isHost, S.profileNames, S.deptList, S.projects, S.chiefRepos, S.chiefReports, S.flowsKey, S.stock, S.cook], layout)
   // 副局長代理的開關（後端存的）：別的分頁或重開後跟著同步
   const stopDeputy = watch(() => S.deputyOn, on => { if (on) actCoup(); else endCoup() }, { immediate: true })
   layout()
@@ -234,7 +239,7 @@ export function mountOffice({ stage, store: S }: { stage: HTMLElement; store: St
 
   return {
     go, turn: d => { rig.yawT += d }, openDesk, cycleSound: () => snd.cycle(), close, toast, play: k => snd.play(k),
-    openItem, openLounge, openBoard, openMine, openSend, openWall, openArchive, openChief, openMeeting, openSort, openRole, openTasks, openStock, openGuide, openGate, openFloor, setPreview, lockNow,
+    openItem, openLounge, openBoard, openMine, openSend, openWall, openArchive, openChief, openMeeting, openSort, openRole, openTasks, openStock, openCook, openGuide, openGate, openFloor, setPreview, lockNow,
     coup() { startCoup(); void S.setDeputy(true) },
     dispose() {
       cancelAnimationFrame(raf); clearTimeout(rt); stopWatch(); stopDeputy(); unbind(); snd.dispose()

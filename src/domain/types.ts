@@ -213,3 +213,8 @@ export interface FlowsDoc { list: Flow[]; updatedAt?: string }
 /** 倉管帳本的一樣東西。days：離到期還有幾天（負的是過期），沒有到期日是 null；noExp：該登記到期日卻沒登記 */
 export interface StockItem { id: number; name: string; kind: string; place: string; qty?: string | null; exp?: string | null; note?: string | null; days: number | null; noExp?: boolean }
 export interface StockDoc { places: string[]; items: StockItem[]; updatedAt: string }
+/** 廚師帳本：一次做菜的檢討（吃起來怎樣、哪裡可以改進、原因、下次怎麼改，沒講的就沒有） */
+export interface CookLog { date: string; taste?: string; better?: string; why?: string; next?: string }
+/** 一份食譜；logs 照日期排，最舊的在前 */
+export interface Recipe { id: number; name: string; serves?: string | null; url?: string | null; note?: string | null; ings: string[]; steps: string[]; logs: CookLog[]; added: string }
+export interface CookDoc { recipes: Recipe[]; updatedAt: string }

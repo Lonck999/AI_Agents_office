@@ -26,9 +26,9 @@ export interface KeeperDeps {
   log?(s: string): void
 }
 
-/** 真的帳本：dir 裡的 stock.py 和 stock.json */
-export function ledgerIn(dir: string): Pick<KeeperDeps, 'run' | 'version'> {
-  const py = join(dir, 'stock.py'), data = join(dir, 'stock.json')
+/** 真的帳本：dir 裡的 stock.py 和 stock.json（廚師的是 cook.py、cook.json） */
+export function ledgerIn(dir: string, name = 'stock'): Pick<KeeperDeps, 'run' | 'version'> {
+  const py = join(dir, name + '.py'), data = join(dir, name + '.json')
   return {
     version: () => (!existsSync(py) ? null : existsSync(data) ? String(statSync(data).mtimeMs) : 'empty'),
     run: args => new Promise((ok, no) => execFile('/usr/bin/python3', ['-I', py, ...args], { timeout: 20000, maxBuffer: 16 << 20 }, (e, out, err) => (e ? no(new Error(err.trim() || e.message)) : ok(out)))),
