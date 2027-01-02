@@ -18,6 +18,7 @@ export const BASH_ALLOW = [
   'npm install', 'npm install:*', 'npm ci', 'npm test', 'npm test:*', 'npm run test', 'npm run test:*', 'npm run build', 'npm run build:*',
   'npm run lint', 'npm run lint:*', 'npx vitest:*', 'npx tsc:*',
   'git status', 'git status:*', 'git diff', 'git diff:*', 'git log', 'git log:*',
+  'date', // 看現在幾點（只有不帶參數的）：工程師要知道離時間上限還有多久
   'git rm:*', // 刪檔只能用 git rm（rm 被擋）：只動得到自己的 worktree，後端 commit 前看得到
 ].map(c => `Bash(${c})`)
 
@@ -93,6 +94,39 @@ export interface CodeResult {
   /** 跑太久（超過 15 分鐘）或步數用完：要到交流區問局長要不要繼續 */
   limit?: 'time' | 'turns'
   error?: string
+  /** 沒做完時的交接單：這一輪改了哪些檔、跑過什麼、結果如何，給下一輪接著做 */
+  handoff?: string
+}
+
+const SLOW = /\b(npm (run )?test|npm run (build|lint)|npx (vitest|tsc))\b|browser\.mjs|godot-test\.sh/
+/** 從過程紀錄整理交接單：逾時被砍的人沒辦法自己寫。只列事實，測試之後又改過檔案也要寫出來 */
+export function handoffOf(out: string, dir: string): string {
+  type Block = { type?: string; id?: string; name?: string; text?: string; input?: { command?: string; file_path?: string }; tool_use_id?: string; content?: unknown }
+  const edits: string[] = [], runs: { id: string; cmd: string; result: string; at: number }[] = []
+  let said = ''
+  for (const line of out.split('\n')) {
+    let blocks: Block[]
+    try { const c = (JSON.parse(line) as { message?: { content?: unknown } }).message?.content; if (!Array.isArray(c)) continue; blocks = c } catch { continue /* 半行 */ }
+    for (const b of blocks) {
+      if (b.type === 'text' && b.text?.trim()) said = b.text.trim()
+      else if (b.type === 'tool_use' && (b.name === 'Edit' || b.name === 'Write') && b.input?.file_path) edits.push(b.input.file_path.replace(dir + '/', ''))
+      else if (b.type === 'tool_use' && b.name === 'Bash' && b.id && SLOW.test(b.input?.command || '')) runs.push({ id: b.id, cmd: b.input!.command!.replaceAll(dir + '/', '').replace(/\S+\/(browser\.mjs|godot-test\.sh)/, '$1').slice(0, 160), result: '', at: edits.length })
+      else if (b.type === 'tool_result') {
+        const r = runs.find(x => x.id === b.tool_use_id); if (!r) continue
+        const text = typeof b.content === 'string' ? b.content : Array.isArray(b.content) ? b.content.map(x => (x as Block).text || '').join('\n') : ''
+        const lines = text.split('\n').map(x => x.trim()).filter(Boolean)
+        const key = lines.filter(x => /^(Tests?|Test Files)\s|^(#|ℹ) (tests|pass|fail) |FAIL|AssertionError|built in|[Ee]rror/.test(x))
+        r.result = (key.length ? key.slice(0, 5) : lines.slice(-2)).join('；').replaceAll(dir + '/', '').slice(0, 300) || '沒有輸出'
+      }
+    }
+  }
+  if (!edits.length && !runs.length) return ''
+  const list = (a: string[]) => { const u = [...new Set(a)]; return u.slice(0, 15).join('、') + (u.length > 15 ? ` 等 ${u.length} 個` : '') }
+  return [
+    `改過的檔案：${edits.length ? list(edits) : '這一輪沒有改'}`,
+    ...runs.slice(-10).map(r => { const after = edits.slice(r.at); return `跑過：${r.cmd} → ${r.result || '沒跑完就被中斷'}${after.length ? `（之後又改過 ${list(after)}）` : '（之後沒再改檔案）'}` }),
+    ...(said ? [`最後說的：${said.slice(0, 400)}`] : []),
+  ].join('\n')
 }
 
 /** 在 dir（某個角色的 worktree）裡讓 AI 做一件事 */
@@ -121,9 +155,9 @@ export async function code(cfg: Config, dataDir: string, dir: string, prompt: st
   note(`${pending}${pending ? '\n' : ''}${((Date.now() - t0) / 1000).toFixed(0)}s\t結束：${r.killed ? '逾時被砍' : r.ok ? '完成' : '出錯'}\n`)
   const last = lastStreamResult(r.out)
   report({ ...(last ? claudeUse(last) : claudePartial(r.out)), ok: !r.killed && !!last && !last.is_error, secs: Math.round((Date.now() - t0) / 1000) })
-  if (r.killed) return { ok: false, text: '', turns: 0, limit: 'time' }
+  if (r.killed) return { ok: false, text: '', turns: 0, limit: 'time', handoff: handoffOf(r.out, dir) }
   const j = last as { result?: string; subtype?: string; num_turns?: number; is_error?: boolean } | null
   if (!j) return { ok: false, text: '', turns: 0, error: 'Claude Code 沒有回應：' + (r.err || r.out).trim().slice(-300) }
-  if (j.subtype === 'error_max_turns') return { ok: false, text: j.result || '', turns: j.num_turns || lim.turns, limit: 'turns' }
+  if (j.subtype === 'error_max_turns') return { ok: false, text: j.result || '', turns: j.num_turns || lim.turns, limit: 'turns', handoff: handoffOf(r.out, dir) }
   return { ok: !j.is_error, text: (j.result || '').trim(), turns: j.num_turns || 0, error: j.is_error ? (j.result || '出錯了').slice(0, 300) : undefined }
 }

@@ -118,6 +118,8 @@ export interface DevTask {
   fixing?: string
   /** 改到別人資料夾、被後端還原的檔案：下一次叫他做事時要告訴他 */
   undone?: string
+  /** 時間用完時留給下一輪的交接單；做完 commit 之後就清掉 */
+  handoff?: string
   /** 局長說「可以改測試」時的版本：之後從這裡開始比測試有沒有變少 */
   testsFrom?: string
   /** 時間或步數用完、自動接著做過幾次（超過上限才問局長） */
