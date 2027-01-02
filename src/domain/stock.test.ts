@@ -19,7 +19,7 @@ describe('倉管的帳本', () => {
     expect(stockAlerts(doc).map(x => x.id)).toEqual([2, 4]); expect(stockLine(doc)).toBe('1 樣過期・1 樣快到期')
     expect(stockLine({ ...doc, items: [doc.items[0]] })).toBe('管 1 樣東西'); expect(stockLine({ ...doc, items: [] })).toBe('還沒登記東西'); expect(stockLine(null)).toBe('還沒有帳本')
   })
-  it('家庭科有值班的倉管，但不會因此變成會開發專案的科室', () => {
-    expect(dutyOf('家庭').map(x => x.name)).toEqual(['倉管']); expect(dutyOf('工作')).toEqual([]); expect(hasTeam('家庭')).toBe(false); expect(teamSize('家庭')).toBe(2)
+  it('家庭科有值班的倉管和廚師，但不會因此變成會開發專案的科室', () => {
+    expect(dutyOf('家庭').map(x => x.name)).toEqual(['倉管', '廚師']); expect(dutyOf('工作')).toEqual([]); expect(hasTeam('家庭')).toBe(false); expect(teamSize('家庭')).toBe(3)
   })
 })

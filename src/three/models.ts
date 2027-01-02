@@ -4,7 +4,7 @@ import { C, FH, ball, cyl, emi, mat, put, rbox, rnd } from './kit'
 
 export const PALETTE = [0xd9733b, 0x3f6fb5, 0x2f8a74, 0x8a5cc2] // 成員代表色
 
-export interface BunnyOpts { animal?: string; shade?: number; fur?: number; tie?: boolean; beret?: number; scarf?: number; prop?: 'proposal' | 'pencil' | 'headset' | 'gamepad' }
+export interface BunnyOpts { animal?: string; shade?: number; fur?: number; tie?: boolean; beret?: number; scarf?: number; /** 廚師帽＋白圍裙 */ chef?: boolean; prop?: 'proposal' | 'pencil' | 'headset' | 'gamepad' }
 export interface BunnyData { head: THREE.Mesh; arm: THREE.Group; /** 打字用的兩隻手（平常藏起來） */ paws?: THREE.Group; y0?: number; /** 尾巴（坐在椅子上時藏起來，免得穿過椅背） */ tail?: THREE.Object3D }
 export type Bunny = THREE.Group & { userData: BunnyData }
 
@@ -98,6 +98,12 @@ export function makeBunny(kind: string, i: number, opt: BunnyOpts = {}): Bunny {
   if (kind === 'codex') put(g, rbox(.78, .12, .04, dark), 0, 2.12, .5)
   if (opt.beret != null) { const b = put(g, cyl(.5, .52, .14, 14, mat(opt.beret, .8)), -.08, 2.52, 0); b.rotation.z = .16; put(g, rbox(.06, .1, .06, mat(opt.beret, .8)), -.05, 2.63, 0) }
   if (opt.scarf != null) put(g, rbox(.96, .16, .86, mat(opt.scarf, .8)), 0, 1.68, 0)
+  if (opt.chef) {
+    const cloth = mat(0xfbfaf6, .9)
+    put(head, cyl(.44, .42, .3, 16, cloth), 0, .55, 0) // 帽圍（跟著頭動）
+    put(head, rbox(1.0, .34, .92, cloth), 0, .85, 0); put(head, rbox(.7, .2, .64, cloth), 0, 1.05, 0) // 蓬起來的帽頂
+    put(g, rbox(.7, .72, .05, cloth), 0, 1.16, .45); put(g, rbox(.34, .2, .03, mat(0xe6e1d6, .9), false), 0, 1.05, .485) // 圍裙和口袋
+  }
   if (opt.tie) { put(g, rbox(.16, .5, .04, mat(0x8f2b25)), 0, 1.38, .42); put(g, rbox(.3, .08, .04, mat(0xffffff)), 0, 1.66, .42) }
   if (opt.prop) makeProp(g, opt.prop)
   const arm = new THREE.Group(); put(arm, rbox(.2, .8, .2, fur), 0, .4, 0)

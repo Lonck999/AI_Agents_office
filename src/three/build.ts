@@ -2,6 +2,7 @@
 // 每次資料變動都會 new 一個新的 Build，舊的整個丟掉，不需要手動清狀態。
 import * as THREE from 'three'
 import type { Actor } from './actors'
+import type { CookCast } from './cook'
 import type { KeeperCast } from './keeper'
 import type { CoupCast } from './coup'
 import type { Item, Member } from '../domain/types'
@@ -28,6 +29,7 @@ export interface Nav {
   openRole(dept: string, role: string): void
   openTasks(dept: string): void
   openStock(): void
+  openCook(): void
   lockNow(): void
   openCoup(): void
   toast(msg: string): void
@@ -51,7 +53,7 @@ export interface Walk {
 }
 
 /** 角色頭上的名牌（分類、PM、SA）和兩人中間的 💬；vm 由 buildLabels 填 */
-export interface RoleTag { key: string; o: THREE.Object3D; f: number; text: string; icon: string; aria: string; act?: () => void; tag: { el?: HTMLElement | null } }
+export interface RoleTag { key: string; o: THREE.Object3D; f: number; text: string; icon: string; aria: string; act?: () => void; tag: { el?: HTMLElement | null }; /** 名牌離地多高（戴高帽的要高一點） */ h?: number }
 export interface TalkTag { key: string; o: THREE.Object3D; f: number; tag: { el?: HTMLElement | null } }
 /** 科室色牌牆上的任務清單 */
 
@@ -73,6 +75,7 @@ export class Build {
   doors: { o: THREE.Object3D; f: number }[] = []
   actors: Actor[] = []
   keepers: KeeperCast[] = []
+  cooks: CookCast[] = []
   roles: RoleTag[] = []
   talks: TalkTag[] = []
   /** 局長室的門：pivot 是門軸，target 是要轉到的角度（引擎每幀慢慢轉過去） */

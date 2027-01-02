@@ -67,7 +67,7 @@ export function buildLabels(b: Build, room: string, vf: number, act: LabelAction
   b.roles.forEach(r => {
     if (r.f !== vf) return
     const vm: LabelVM = { key: r.key, type: 'role', act: r.act || (() => {}), aria: r.aria, text: r.text, icon: r.icon }
-    add(vm, r.o, 2.5); bindEl(r.tag, vm)
+    add(vm, r.o, r.h ?? 2.5); bindEl(r.tag, vm)
   })
   b.talks.forEach(t => {
     if (t.f !== vf) return
